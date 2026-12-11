@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,8 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,9 +55,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.SettingsStore
+import com.reminderapp.data.entity.ChatContainerEntity
 import com.reminderapp.data.entity.ReminderSource
 import com.reminderapp.parser.IngestResult
 import com.reminderapp.parser.ReminderPipeline
+import com.reminderapp.ui.theme.AppThemePreset
+import com.reminderapp.ui.theme.AppearanceMode
 import com.reminderapp.ui.theme.ReminderAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,13 +83,39 @@ class QuickCaptureActivity : ComponentActivity() {
         launchData = extractLaunchData(intent)
 
         setContent {
-            ReminderAppTheme {
+            val containerDao = remember {
+                AppDatabase.getInstance(applicationContext).chatContainerDao()
+            }
+            val settingsStore = remember { SettingsStore(applicationContext) }
+            val containers by containerDao.observeAll().collectAsState(initial = emptyList())
+            var selectedContainerId by remember { mutableLongStateOf(settingsStore.lastContainerId) }
+
+            LaunchedEffect(containers) {
+                if (containers.isNotEmpty() && containers.none { it.id == selectedContainerId }) {
+                    selectedContainerId = containers.firstOrNull { it.isDefault }?.id
+                        ?: containers.first().id
+                }
+            }
+
+            val selectedContainer = containers.firstOrNull { it.id == selectedContainerId }
+            val themePreset = AppThemePreset.fromKey(
+                selectedContainer?.themeKey ?: settingsStore.appThemeKey
+            )
+            val appearanceMode = AppearanceMode.fromKey(settingsStore.appearanceMode)
+
+            ReminderAppTheme(
+                themePreset = themePreset,
+                appearanceMode = appearanceMode
+            ) {
                 QuickCaptureOverlay(
                     launchData = launchData,
                     launchKey = launchCounter,
+                    containers = containers,
+                    selectedContainerId = selectedContainerId,
+                    onSelectContainer = { selectedContainerId = it },
                     onDismiss = { finish() },
                     onSubmit = { rawText, onFailure ->
-                        submitCapture(rawText, launchData.source, onFailure)
+                        submitCapture(rawText, launchData.source, selectedContainerId, onFailure)
                     }
                 )
             }
@@ -96,6 +132,7 @@ class QuickCaptureActivity : ComponentActivity() {
     private fun submitCapture(
         rawText: String,
         source: ReminderSource,
+        containerId: Long,
         onFailure: () -> Unit
     ) {
         lifecycleScope.launch {
@@ -104,7 +141,8 @@ class QuickCaptureActivity : ComponentActivity() {
                     ReminderPipeline.ingestText(
                         context = applicationContext,
                         rawText = rawText,
-                        source = source
+                        source = source,
+                        containerId = containerId
                     )
                 }
                 val toastMessage = when (result) {
@@ -161,6 +199,9 @@ class QuickCaptureActivity : ComponentActivity() {
 private fun QuickCaptureOverlay(
     launchData: QuickCaptureLaunchData,
     launchKey: Int,
+    containers: List<ChatContainerEntity>,
+    selectedContainerId: Long,
+    onSelectContainer: (Long) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (rawText: String, onFailure: () -> Unit) -> Unit
 ) {
@@ -238,6 +279,26 @@ private fun QuickCaptureOverlay(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close"
                         )
+                    }
+                }
+
+                if (containers.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(containers, key = { it.id }) { container ->
+                            FilterChip(
+                                selected = container.id == selectedContainerId,
+                                onClick = { onSelectContainer(container.id) },
+                                label = {
+                                    Text(
+                                        text = "${container.iconKey} ${container.name}",
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
 

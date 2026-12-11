@@ -12,5 +12,6 @@ data class ReminderEntity(
     val status: ReminderStatus = ReminderStatus.PENDING,
     val isUrgentNag: Boolean = false,
     val rolloverCount: Int = 0,
-    val source: ReminderSource = ReminderSource.CHAT
+    val source: ReminderSource = ReminderSource.CHAT,
+    val containerId: Long = 1L
 )

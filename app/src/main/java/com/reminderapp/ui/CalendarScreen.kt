@@ -1,5 +1,7 @@
 package com.reminderapp.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,12 +46,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.reminderapp.data.entity.ChatContainerEntity
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
+import com.reminderapp.ui.theme.ExpressiveMotion
+import com.reminderapp.ui.theme.accentColorForThemeKey
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -61,6 +71,8 @@ import java.util.Locale
 @Composable
 fun CalendarScreen(
     reminders: List<ReminderEntity>,
+    containersById: Map<Long, ChatContainerEntity>,
+    darkTheme: Boolean,
     selectedDate: LocalDate,
     currentMonth: YearMonth,
     onSelectDate: (LocalDate) -> Unit,
@@ -82,12 +94,18 @@ fun CalendarScreen(
         }
     }
 
-    val pendingDates = remember(remindersByDate) {
-        remindersByDate
-            .filterValues { dayReminders ->
-                dayReminders.any { it.status != ReminderStatus.DONE }
-            }
-            .keys
+    val pendingDotsByDate = remember(remindersByDate, containersById, darkTheme) {
+        remindersByDate.mapValues { (_, dayReminders) ->
+            dayReminders
+                .filter { it.status == ReminderStatus.PENDING || it.status == ReminderStatus.SNOOZED }
+                .distinctBy { it.containerId }
+                .map { reminder ->
+                    val themeKey = containersById[reminder.containerId]?.themeKey ?: "COBALT"
+                    accentColorForThemeKey(themeKey, darkTheme)
+                }
+                .distinct()
+                .take(3)
+        }.filterValues { it.isNotEmpty() }
     }
 
     val selectedDayReminders = remember(remindersByDate, selectedDate) {
@@ -95,25 +113,38 @@ fun CalendarScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        CalendarMonthHeader(
-            currentMonth = currentMonth,
-            onPreviousMonth = onPreviousMonth,
-            onNextMonth = onNextMonth,
-            onGoToToday = onGoToToday
-        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+            ) {
+                CalendarMonthHeader(
+                    currentMonth = currentMonth,
+                    onPreviousMonth = onPreviousMonth,
+                    onNextMonth = onNextMonth,
+                    onGoToToday = onGoToToday
+                )
 
-        DaysOfWeekRow()
+                DaysOfWeekRow()
 
-        MonthGrid(
-            currentMonth = currentMonth,
-            selectedDate = selectedDate,
-            today = today,
-            pendingDates = pendingDates,
-            onSelectDate = onSelectDate
-        )
+                MonthGrid(
+                    currentMonth = currentMonth,
+                    selectedDate = selectedDate,
+                    today = today,
+                    pendingDotsByDate = pendingDotsByDate,
+                    onSelectDate = onSelectDate
+                )
+            }
+        }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         SelectedDateHeader(
             selectedDate = selectedDate,
@@ -148,6 +179,8 @@ fun CalendarScreen(
                 ) { reminder ->
                     CalendarReminderCard(
                         reminder = reminder,
+                        container = containersById[reminder.containerId],
+                        darkTheme = darkTheme,
                         onToggleDone = { onToggleDone(reminder.id) },
                         onEdit = { editingReminder = reminder },
                         onDelete = { onDeleteReminder(reminder.id) }
@@ -182,7 +215,7 @@ private fun CalendarMonthHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onPreviousMonth) {
@@ -227,7 +260,7 @@ private fun DaysOfWeekRow() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         daysOfWeek.forEach { dayOfWeek ->
             Text(
@@ -246,7 +279,7 @@ private fun MonthGrid(
     currentMonth: YearMonth,
     selectedDate: LocalDate,
     today: LocalDate,
-    pendingDates: Set<LocalDate>,
+    pendingDotsByDate: Map<LocalDate, List<Color>>,
     onSelectDate: (LocalDate) -> Unit
 ) {
     val firstDayOfMonth = currentMonth.atDay(1)
@@ -259,7 +292,7 @@ private fun MonthGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         for (rowIndex in 0 until rowCount) {
@@ -273,7 +306,7 @@ private fun MonthGrid(
                             dayNumber = dayNumber,
                             isSelected = date == selectedDate,
                             isToday = date == today,
-                            hasPendingReminders = date in pendingDates,
+                            dotColors = pendingDotsByDate[date].orEmpty(),
                             onClick = { onSelectDate(date) },
                             modifier = Modifier.weight(1f)
                         )
@@ -281,7 +314,7 @@ private fun MonthGrid(
                         Spacer(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(46.dp)
                         )
                     }
                 }
@@ -295,36 +328,37 @@ private fun CalendarDayCell(
     dayNumber: Int,
     isSelected: Boolean,
     isToday: Boolean,
-    hasPendingReminders: Boolean,
+    dotColors: List<Color>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val textColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else if (isToday) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val dotColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        animationSpec = ExpressiveMotion.snappy(),
+        label = "calendar_day_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+            isToday -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = ExpressiveMotion.snappy(),
+        label = "calendar_day_fg"
+    )
 
     Box(
         modifier = modifier
-            .height(44.dp)
+            .height(46.dp)
             .padding(2.dp),
         contentAlignment = Alignment.Center
     ) {
         val circleModifier = Modifier
-            .size(40.dp)
+            .size(42.dp)
             .clip(CircleShape)
             .background(containerColor)
             .then(
@@ -351,14 +385,21 @@ private fun CalendarDayCell(
                 fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                 color = textColor
             )
-            if (hasPendingReminders) {
+            if (dotColors.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    dotColors.forEach { dotColor ->
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
+                }
             }
         }
     }
@@ -401,20 +442,27 @@ private fun SelectedDateHeader(
 @Composable
 private fun CalendarReminderCard(
     reminder: ReminderEntity,
+    container: ChatContainerEntity?,
+    darkTheme: Boolean,
     onToggleDone: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val isDone = reminder.status == ReminderStatus.DONE
+    val containerName = container?.name ?: "Main"
+    val containerIcon = container?.iconKey ?: "💬"
+    val accentColor = accentColorForThemeKey(container?.themeKey ?: "COBALT", darkTheme)
+
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (isDone) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.surfaceContainerLow
             } else {
-                MaterialTheme.colorScheme.surfaceVariant
+                MaterialTheme.colorScheme.surfaceContainer
             }
         ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -425,13 +473,16 @@ private fun CalendarReminderCard(
         ) {
             Checkbox(
                 checked = isDone,
-                onCheckedChange = { onToggleDone() }
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleDone()
+                }
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = reminder.title,
@@ -455,6 +506,31 @@ private fun CalendarReminderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
+                    Surface(
+                        color = accentColor.copy(alpha = 0.16f),
+                        contentColor = accentColor,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = containerIcon,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = containerName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     ReminderStatusBadges(
                         reminder = reminder,
                         showDoneBadge = false

@@ -55,9 +55,31 @@ class SettingsStore(context: Context) {
             prefs.edit().putInt(KEY_DAILY_CHECKIN_MINUTE, value).apply()
         }
 
+    var appThemeKey: String
+        get() = prefs.getString(KEY_APP_THEME_KEY, DEFAULT_APP_THEME_KEY)
+            ?: DEFAULT_APP_THEME_KEY
+        set(value) {
+            prefs.edit().putString(KEY_APP_THEME_KEY, value).apply()
+        }
+
+    var appearanceMode: String
+        get() = prefs.getString(KEY_APPEARANCE_MODE, DEFAULT_APPEARANCE_MODE)
+            ?: DEFAULT_APPEARANCE_MODE
+        set(value) {
+            prefs.edit().putString(KEY_APPEARANCE_MODE, value).apply()
+        }
+
+    var lastContainerId: Long
+        get() = prefs.getLong(KEY_LAST_CONTAINER_ID, AppDatabase.DEFAULT_CONTAINER_ID)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_CONTAINER_ID, value).apply()
+        }
+
     companion object {
         const val DEFAULT_PRIMARY_BASE_URL = "https://api.groq.com/openai/v1"
         const val DEFAULT_PRIMARY_MODEL = "qwen/qwen3.8-27b"
+        const val DEFAULT_APP_THEME_KEY = "COBALT"
+        const val DEFAULT_APPEARANCE_MODE = "SYSTEM"
 
         private const val PREFS_NAME = "reminder_app_prefs"
         private const val KEY_PRIMARY_BASE_URL = "primary_base_url"
@@ -69,6 +91,9 @@ class SettingsStore(context: Context) {
         private const val KEY_DAILY_CHECKIN_ENABLED = "daily_checkin_enabled"
         private const val KEY_DAILY_CHECKIN_HOUR = "daily_checkin_hour"
         private const val KEY_DAILY_CHECKIN_MINUTE = "daily_checkin_minute"
+        private const val KEY_APP_THEME_KEY = "app_theme_key"
+        private const val KEY_APPEARANCE_MODE = "appearance_mode"
+        private const val KEY_LAST_CONTAINER_ID = "last_container_id"
 
         private const val DEFAULT_DAILY_CHECKIN_ENABLED = true
         private const val DEFAULT_DAILY_CHECKIN_HOUR = 21
