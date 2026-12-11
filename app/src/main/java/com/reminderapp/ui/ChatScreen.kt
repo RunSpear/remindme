@@ -1,6 +1,7 @@
 package com.reminderapp.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -36,10 +38,13 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +79,8 @@ import com.reminderapp.data.entity.MessageType
 import com.reminderapp.data.entity.ParseStatus
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
+import com.reminderapp.parser.BreakdownStep
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -87,12 +94,14 @@ import java.util.Locale
 fun ChatScreen(
     messages: List<ChatMessageEntity>,
     remindersById: Map<Long, ReminderEntity>,
+    breakingDownReminderId: Long?,
     onSendMessage: (String) -> Unit,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
     onEditReminder: (Long, String, Long) -> Unit,
     onRequestBreakdown: (Long) -> Unit,
+    onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -143,11 +152,13 @@ fun ChatScreen(
                     ChatMessageItem(
                         message = message,
                         reminder = message.linkedReminderId?.let { remindersById[it] },
+                        breakingDownReminderId = breakingDownReminderId,
                         onMarkDone = onMarkDone,
                         onToggleUrgent = onToggleUrgent,
                         onDeleteReminder = onDeleteReminder,
                         onOpenEdit = { reminder -> editingReminder = reminder },
-                        onRequestBreakdown = onRequestBreakdown
+                        onRequestBreakdown = onRequestBreakdown,
+                        onAddBreakdownSteps = onAddBreakdownSteps
                     )
                 }
             }
@@ -221,16 +232,21 @@ private fun EmptyChatPlaceholder(
 private fun ChatMessageItem(
     message: ChatMessageEntity,
     reminder: ReminderEntity?,
+    breakingDownReminderId: Long?,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
     onOpenEdit: (ReminderEntity) -> Unit,
-    onRequestBreakdown: (Long) -> Unit
+    onRequestBreakdown: (Long) -> Unit,
+    onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit
 ) {
     if (message.isFromUser) {
         UserMessageBubble(message = message)
     } else {
         when {
+            message.parseStatus == ParseStatus.FAILED -> {
+                FailedBotBubble(message = message)
+            }
             message.messageType == MessageType.BOT_QUEUED ||
                 message.parseStatus == ParseStatus.PENDING_PARSE -> {
                 QueuedBotBubble(message = message)
@@ -239,11 +255,19 @@ private fun ChatMessageItem(
                 ConfirmationBotBubble(
                     message = message,
                     reminder = reminder,
+                    isBreakingDown = reminder != null && breakingDownReminderId == reminder.id,
+                    isAnyBreakdownInFlight = breakingDownReminderId != null,
                     onMarkDone = onMarkDone,
                     onToggleUrgent = onToggleUrgent,
                     onDeleteReminder = onDeleteReminder,
                     onOpenEdit = onOpenEdit,
                     onRequestBreakdown = onRequestBreakdown
+                )
+            }
+            message.messageType == MessageType.BREAKDOWN_PROPOSAL -> {
+                BreakdownProposalBubble(
+                    message = message,
+                    onAddBreakdownSteps = onAddBreakdownSteps
                 )
             }
             else -> {
@@ -275,20 +299,30 @@ private fun UserMessageBubble(message: ChatMessageEntity) {
                     text = message.text,
                     style = MaterialTheme.typography.bodyLarge
                 )
-                if (message.parseStatus == ParseStatus.PENDING_PARSE) {
+                if (message.parseStatus == ParseStatus.PENDING_PARSE ||
+                    message.parseStatus == ParseStatus.FAILED
+                ) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Schedule,
+                            imageVector = if (message.parseStatus == ParseStatus.FAILED) {
+                                Icons.Outlined.Info
+                            } else {
+                                Icons.Outlined.Schedule
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                         )
                         Text(
-                            text = "Pending online parse",
+                            text = if (message.parseStatus == ParseStatus.FAILED) {
+                                "Needs a time or retry"
+                            } else {
+                                "Pending online parse"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                         )
@@ -304,6 +338,8 @@ private fun UserMessageBubble(message: ChatMessageEntity) {
 private fun ConfirmationBotBubble(
     message: ChatMessageEntity,
     reminder: ReminderEntity?,
+    isBreakingDown: Boolean,
+    isAnyBreakdownInFlight: Boolean,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
@@ -420,13 +456,21 @@ private fun ConfirmationBotBubble(
                         )
                         AssistChip(
                             onClick = { onRequestBreakdown(reminder.id) },
-                            label = { Text("Break down") },
+                            enabled = !isAnyBreakdownInFlight,
+                            label = { Text(if (isBreakingDown) "Breaking down…" else "Break down") },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                if (isBreakingDown) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             },
                             colors = AssistChipDefaults.assistChipColors()
                         )
@@ -474,6 +518,219 @@ private fun QueuedBotBubble(message: ChatMessageEntity) {
                     text = message.text.ifBlank { "Queued — will schedule once online." },
                     style = MaterialTheme.typography.bodyMedium
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FailedBotBubble(message: ChatMessageEntity) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(
+                topStart = 4.dp,
+                topEnd = 18.dp,
+                bottomStart = 18.dp,
+                bottomEnd = 18.dp
+            ),
+            modifier = Modifier.widthIn(max = 310.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = message.text.ifBlank {
+                        "Couldn't schedule automatically — try adding a time like 'tomorrow 5pm'."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+    }
+}
+
+private data class ProposalStepUi(
+    val step: BreakdownStep,
+    val selected: Boolean
+)
+
+private data class ProposalPayload(
+    val parentTitle: String,
+    val baseMs: Long,
+    val added: Boolean,
+    val steps: List<ProposalStepUi>
+)
+
+private fun parseBreakdownProposalPayload(jsonText: String): ProposalPayload? {
+    return try {
+        val root = JSONObject(jsonText)
+        val parentTitle = root.optString("parentTitle", "").trim()
+        val baseMs = root.optLong("baseMs", System.currentTimeMillis())
+        val added = root.optBoolean("added", false)
+        val stepsArr = root.optJSONArray("steps") ?: return null
+        val steps = buildList {
+            for (i in 0 until stepsArr.length()) {
+                val obj = stepsArr.optJSONObject(i) ?: continue
+                val title = obj.optString("title", "").trim()
+                if (title.isEmpty()) continue
+                val offsetMinutes = obj.optInt("offsetMinutes", (i + 1) * 15).coerceAtLeast(1)
+                val durationMinutes = obj.optInt("durationMinutes", 20).coerceAtLeast(1)
+                val selected = obj.optBoolean("selected", true)
+                add(
+                    ProposalStepUi(
+                        step = BreakdownStep(
+                            title = title,
+                            offsetMinutes = offsetMinutes,
+                            durationMinutes = durationMinutes
+                        ),
+                        selected = selected
+                    )
+                )
+            }
+        }
+        if (steps.isEmpty()) null else ProposalPayload(parentTitle, baseMs, added, steps)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+@Composable
+private fun BreakdownProposalBubble(
+    message: ChatMessageEntity,
+    onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit
+) {
+    val payload = remember(message.id, message.text) {
+        parseBreakdownProposalPayload(message.text)
+    }
+    if (payload == null) {
+        GenericBotBubble(text = message.text)
+        return
+    }
+
+    var checkedStates by remember(message.id, message.text) {
+        mutableStateOf(payload.steps.map { it.selected })
+    }
+    val selectedSteps = payload.steps.mapIndexedNotNull { index, item ->
+        if (checkedStates.getOrElse(index) { false }) item.step else null
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(
+                topStart = 4.dp,
+                topEnd = 18.dp,
+                bottomStart = 18.dp,
+                bottomEnd = 18.dp
+            ),
+            modifier = Modifier.widthIn(max = 336.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (payload.parentTitle.isNotBlank()) {
+                            "Suggested breakdown for ${payload.parentTitle}"
+                        } else {
+                            "Suggested breakdown"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    payload.steps.forEachIndexed { index, item ->
+                        val isChecked = checkedStates.getOrElse(index) { false }
+                        val stepTime = formatReminderTime(
+                            payload.baseMs + item.step.offsetMinutes * 60_000L
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !payload.added) {
+                                    checkedStates = checkedStates.toMutableList().apply {
+                                        this[index] = !isChecked
+                                    }
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                enabled = !payload.added,
+                                onCheckedChange = { checked ->
+                                    checkedStates = checkedStates.toMutableList().apply {
+                                        this[index] = checked
+                                    }
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.step.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (payload.added && !isChecked) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Text(
+                                    text = "~${item.step.durationMinutes}m · +${item.step.offsetMinutes}m ($stepTime)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { onAddBreakdownSteps(message.id, selectedSteps) },
+                    enabled = !payload.added && selectedSteps.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (payload.added) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Added to reminders")
+                    } else {
+                        Text("Add Selected (${selectedSteps.size})")
+                    }
+                }
             }
         }
     }

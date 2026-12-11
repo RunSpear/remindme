@@ -84,6 +84,7 @@ private fun ReminderAppRoot(
     val currentMonth by viewModel.currentMonth.collectAsState()
     val vipContacts by viewModel.vipContacts.collectAsState()
     val settingsState by viewModel.settingsState.collectAsState()
+    val breakingDownReminderId by viewModel.breakingDownReminderId.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -154,12 +155,14 @@ private fun ReminderAppRoot(
                     ChatScreen(
                         messages = chatMessages,
                         remindersById = remindersById,
+                        breakingDownReminderId = breakingDownReminderId,
                         onSendMessage = viewModel::sendMessage,
                         onMarkDone = viewModel::markDone,
                         onToggleUrgent = viewModel::toggleUrgent,
                         onDeleteReminder = viewModel::deleteReminder,
                         onEditReminder = viewModel::editReminder,
-                        onRequestBreakdown = viewModel::requestBreakdownPlaceholder
+                        onRequestBreakdown = viewModel::requestBreakdown,
+                        onAddBreakdownSteps = viewModel::addBreakdownSteps
                     )
                 }
                 AppTab.CALENDAR -> {
@@ -184,8 +187,11 @@ private fun ReminderAppRoot(
         SettingsSheet(
             settingsState = settingsState,
             vipContacts = vipContacts,
-            onApiKeyChange = viewModel::updateApiKey,
-            onModelNameChange = viewModel::updateModelName,
+            onSaveApiSettings = viewModel::saveApiSettings,
+            onAddVipContact = viewModel::addVipContact,
+            onToggleVipContact = viewModel::toggleVipContact,
+            onDeleteVipContact = viewModel::deleteVipContact,
+            onSetDailyCheckIn = viewModel::setDailyCheckIn,
             onDismiss = { showSettings = false }
         )
     }
