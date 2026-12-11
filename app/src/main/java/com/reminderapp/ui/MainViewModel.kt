@@ -12,6 +12,8 @@ import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderSource
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.data.entity.VipContactEntity
+import com.reminderapp.engine.AlarmScheduler
+import com.reminderapp.engine.NotificationHelper
 import com.reminderapp.parser.OfflineFastParser
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,7 @@ data class SettingsUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val appContext = application.applicationContext
     private val database = AppDatabase.getInstance(application)
     private val chatMessageDao = database.chatMessageDao()
     private val reminderDao = database.reminderDao()
@@ -111,6 +114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     source = ReminderSource.CHAT
                 )
                 val reminderId = reminderDao.insert(reminder)
+                AlarmScheduler.scheduleReminder(appContext, reminder.copy(id = reminderId))
 
                 val botMessage = ChatMessageEntity(
                     text = buildConfirmationText(parsed.title, parsed.triggerAtMs),
@@ -149,19 +153,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 ReminderStatus.DONE
             }
-            reminderDao.update(reminder.copy(status = nextStatus))
+            val updated = reminder.copy(status = nextStatus)
+            reminderDao.update(updated)
+            if (nextStatus == ReminderStatus.DONE) {
+                AlarmScheduler.cancelReminder(appContext, reminderId)
+                NotificationHelper.cancelNotification(appContext, reminderId)
+            } else {
+                AlarmScheduler.scheduleReminder(appContext, updated)
+            }
         }
     }
 
     fun toggleUrgent(reminderId: Long) {
         viewModelScope.launch {
             val reminder = reminderDao.getById(reminderId) ?: return@launch
-            reminderDao.update(reminder.copy(isUrgentNag = !reminder.isUrgentNag))
+            val updated = reminder.copy(isUrgentNag = !reminder.isUrgentNag)
+            reminderDao.update(updated)
+            if (updated.status != ReminderStatus.DONE) {
+                AlarmScheduler.scheduleReminder(appContext, updated)
+            }
         }
     }
 
     fun deleteReminder(reminderId: Long) {
         viewModelScope.launch {
+            AlarmScheduler.cancelReminder(appContext, reminderId)
+            NotificationHelper.cancelNotification(appContext, reminderId)
             chatMessageDao.deleteByLinkedReminderId(reminderId)
             reminderDao.deleteById(reminderId)
         }
@@ -173,12 +190,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val existing = reminderDao.getById(reminderId) ?: return@launch
-            reminderDao.update(
-                existing.copy(
-                    title = trimmedTitle,
-                    triggerAtMs = newTriggerAtMs
-                )
+            val updated = existing.copy(
+                title = trimmedTitle,
+                triggerAtMs = newTriggerAtMs
             )
+            reminderDao.update(updated)
+            if (updated.status != ReminderStatus.DONE) {
+                AlarmScheduler.scheduleReminder(appContext, updated)
+            }
             val linkedMessage = chatMessageDao.getByLinkedReminderId(reminderId)
             if (linkedMessage != null && linkedMessage.messageType == MessageType.BOT_CONFIRMATION) {
                 chatMessageDao.update(
