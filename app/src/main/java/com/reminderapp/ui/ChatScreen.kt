@@ -61,6 +61,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -331,60 +333,23 @@ private fun ConfirmationBotBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (reminder != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = reminder.title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                            ),
-                            color = if (isDone) {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (isDone) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "Done",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                    Text(
+                        text = reminder.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (isDone) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         }
-                        if (isUrgent && !isDone) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NotificationsActive,
-                                        contentDescription = "Urgent",
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "Urgent",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    )
+
+                    ReminderStatusBadges(
+                        reminder = reminder,
+                        showDoneBadge = true
+                    )
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -735,5 +700,94 @@ internal fun EditReminderDialog(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReminderStatusBadges(
+    reminder: ReminderEntity,
+    showDoneBadge: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isDone = reminder.status == ReminderStatus.DONE
+    val isUrgent = !isDone && reminder.isUrgentNag
+    val isSnoozed = reminder.status == ReminderStatus.SNOOZED
+    val isRolled = !isDone && reminder.rolloverCount > 0
+
+    if (!(showDoneBadge && isDone) && !isUrgent && !isSnoozed && !isRolled) return
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (showDoneBadge && isDone) {
+            StatusBadgePill(
+                text = "Done",
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+        if (isUrgent) {
+            StatusBadgePill(
+                text = "Urgent",
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                icon = Icons.Rounded.NotificationsActive
+            )
+        }
+        if (isSnoozed) {
+            StatusBadgePill(
+                text = "Snoozed",
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                icon = Icons.Outlined.Schedule
+            )
+        }
+        if (isRolled) {
+            val rolloverLabel = if (reminder.rolloverCount == 1) {
+                "Moved to today"
+            } else {
+                "Moved to today · ×${reminder.rolloverCount}"
+            }
+            StatusBadgePill(
+                text = rolloverLabel,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusBadgePill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    icon: ImageVector? = null
+) {
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = text,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
     }
 }
