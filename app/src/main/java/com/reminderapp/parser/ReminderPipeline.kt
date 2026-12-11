@@ -1,0 +1,193 @@
+package com.reminderapp.parser
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.SettingsStore
+import com.reminderapp.data.entity.ChatMessageEntity
+import com.reminderapp.data.entity.MessageType
+import com.reminderapp.data.entity.ParseStatus
+import com.reminderapp.data.entity.ReminderEntity
+import com.reminderapp.data.entity.ReminderSource
+import com.reminderapp.data.entity.ReminderStatus
+import com.reminderapp.engine.AlarmScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+sealed class IngestResult {
+    data class Scheduled(val reminder: ReminderEntity) : IngestResult()
+    data class Queued(val userMessageId: Long) : IngestResult()
+}
+
+object ReminderPipeline {
+
+    private const val PENDING_PARSE_WORK_NAME = "pending_parse_queue"
+    private const val QUEUED_BOT_TEXT = "Queued — will schedule once online."
+
+    private val CONFIRMATION_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a", Locale.getDefault())
+
+    suspend fun ingestText(
+        context: Context,
+        rawText: String,
+        source: ReminderSource = ReminderSource.CHAT,
+        createdAtMs: Long = System.currentTimeMillis()
+    ): IngestResult = withContext(Dispatchers.IO) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext IngestResult.Queued(-1L)
+        }
+
+        val appContext = context.applicationContext
+        val db = AppDatabase.getInstance(appContext)
+        val chatMessageDao = db.chatMessageDao()
+        val reminderDao = db.reminderDao()
+        val zoneId = ZoneId.systemDefault()
+
+        val userMessage = ChatMessageEntity(
+            text = trimmed,
+            isFromUser = true,
+            timestampMs = createdAtMs,
+            linkedReminderId = null,
+            parseStatus = ParseStatus.PARSED,
+            messageType = MessageType.USER_INPUT
+        )
+        val userMsgId = chatMessageDao.insert(userMessage)
+
+        // Tier 1: Deterministic offline fast parser
+        val fastParsed = OfflineFastParser.parse(trimmed, createdAtMs, zoneId)
+        if (fastParsed != null) {
+            val saved = saveAndScheduleReminder(
+                appContext = appContext,
+                reminderDao = reminderDao,
+                chatMessageDao = chatMessageDao,
+                parsed = fastParsed,
+                source = source,
+                createdAtMs = createdAtMs,
+                zoneId = zoneId
+            )
+            return@withContext IngestResult.Scheduled(saved)
+        }
+
+        // Tier 2: Gemini natural-language parser (when API key is configured)
+        val settings = SettingsStore(appContext)
+        val apiKey = settings.apiKey.trim()
+        if (apiKey.isNotEmpty()) {
+            val geminiResult = GeminiApiClient.parseNaturalLanguage(
+                text = trimmed,
+                createdAtMs = createdAtMs,
+                zoneId = zoneId,
+                apiKey = apiKey,
+                modelName = settings.modelName
+            )
+            if (geminiResult is GeminiResult.Success) {
+                val saved = saveAndScheduleReminder(
+                    appContext = appContext,
+                    reminderDao = reminderDao,
+                    chatMessageDao = chatMessageDao,
+                    parsed = geminiResult.parsed,
+                    source = source,
+                    createdAtMs = createdAtMs,
+                    zoneId = zoneId
+                )
+                return@withContext IngestResult.Scheduled(saved)
+            }
+        }
+
+        // Tier 3: Queue for background WorkManager retry once online / key configured
+        chatMessageDao.update(
+            userMessage.copy(
+                id = userMsgId,
+                parseStatus = ParseStatus.PENDING_PARSE
+            )
+        )
+        chatMessageDao.insert(
+            ChatMessageEntity(
+                text = QUEUED_BOT_TEXT,
+                isFromUser = false,
+                timestampMs = createdAtMs + 1L,
+                linkedReminderId = null,
+                parseStatus = ParseStatus.PENDING_PARSE,
+                messageType = MessageType.BOT_QUEUED
+            )
+        )
+        enqueuePendingParseWork(appContext)
+        IngestResult.Queued(userMsgId)
+    }
+
+    fun enqueuePendingParseWork(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<PendingParseWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                30L,
+                TimeUnit.SECONDS
+            )
+            .build()
+
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            PENDING_PARSE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+    }
+
+    fun formatConfirmationText(
+        reminder: ReminderEntity,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val formatted = Instant.ofEpochMilli(reminder.triggerAtMs)
+            .atZone(zoneId)
+            .format(CONFIRMATION_FORMATTER)
+        return "Scheduled \"${reminder.title}\" for $formatted"
+    }
+
+    private suspend fun saveAndScheduleReminder(
+        appContext: Context,
+        reminderDao: com.reminderapp.data.dao.ReminderDao,
+        chatMessageDao: com.reminderapp.data.dao.ChatMessageDao,
+        parsed: ParsedReminder,
+        source: ReminderSource,
+        createdAtMs: Long,
+        zoneId: ZoneId
+    ): ReminderEntity {
+        val entity = ReminderEntity(
+            title = parsed.title,
+            triggerAtMs = parsed.triggerAtMs,
+            createdAtMs = createdAtMs,
+            status = ReminderStatus.PENDING,
+            isUrgentNag = parsed.isUrgent,
+            rolloverCount = 0,
+            source = source
+        )
+        val reminderId = reminderDao.insert(entity)
+        val savedReminder = entity.copy(id = reminderId)
+        AlarmScheduler.scheduleReminder(appContext, savedReminder)
+
+        chatMessageDao.insert(
+            ChatMessageEntity(
+                text = formatConfirmationText(savedReminder, zoneId),
+                isFromUser = false,
+                timestampMs = createdAtMs + 1L,
+                linkedReminderId = reminderId,
+                parseStatus = ParseStatus.PARSED,
+                messageType = MessageType.BOT_CONFIRMATION
+            )
+        )
+        return savedReminder
+    }
+}
