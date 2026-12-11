@@ -3,6 +3,7 @@ package com.reminderapp.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.reminderapp.data.AiEndpointConfig
 import com.reminderapp.data.AppDatabase
 import com.reminderapp.data.SettingsStore
 import com.reminderapp.data.entity.ChatMessageEntity
@@ -16,7 +17,9 @@ import com.reminderapp.engine.AlarmScheduler
 import com.reminderapp.engine.NotificationHelper
 import com.reminderapp.parser.BreakdownResult
 import com.reminderapp.parser.BreakdownStep
-import com.reminderapp.parser.GeminiApiClient
+import com.reminderapp.parser.ConnectionTestResult
+import com.reminderapp.parser.IngestResult
+import com.reminderapp.parser.OpenAiCompatibleClient
 import com.reminderapp.parser.ReminderPipeline
 import com.reminderapp.service.DailyCheckInScheduler
 import kotlinx.coroutines.Dispatchers
@@ -40,12 +43,27 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class SettingsUiState(
-    val apiKey: String = "",
-    val modelName: String = "gemini-2.5-flash-lite",
+    val primaryEndpoint: AiEndpointConfig = AiEndpointConfig(
+        baseUrl = SettingsStore.DEFAULT_PRIMARY_BASE_URL,
+        apiKey = "",
+        modelName = SettingsStore.DEFAULT_PRIMARY_MODEL
+    ),
+    val backupEndpoint: AiEndpointConfig = AiEndpointConfig(
+        baseUrl = "",
+        apiKey = "",
+        modelName = ""
+    ),
     val dailyCheckInEnabled: Boolean = true,
     val dailyCheckInHour: Int = 21,
     val dailyCheckInMinute: Int = 0
 )
+
+sealed class TestEndpointUiState {
+    data object Idle : TestEndpointUiState()
+    data object Testing : TestEndpointUiState()
+    data class Success(val latencyMs: Long) : TestEndpointUiState()
+    data class Error(val message: String) : TestEndpointUiState()
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -84,14 +102,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _settingsState = MutableStateFlow(
         SettingsUiState(
-            apiKey = settingsStore.apiKey,
-            modelName = settingsStore.modelName,
+            primaryEndpoint = settingsStore.primaryEndpoint,
+            backupEndpoint = settingsStore.backupEndpoint,
             dailyCheckInEnabled = settingsStore.dailyCheckInEnabled,
             dailyCheckInHour = settingsStore.dailyCheckInHour,
             dailyCheckInMinute = settingsStore.dailyCheckInMinute
         )
     )
     val settingsState: StateFlow<SettingsUiState> = _settingsState.asStateFlow()
+
+    private val _primaryTestState = MutableStateFlow<TestEndpointUiState>(TestEndpointUiState.Idle)
+    val primaryTestState: StateFlow<TestEndpointUiState> = _primaryTestState.asStateFlow()
+
+    private val _backupTestState = MutableStateFlow<TestEndpointUiState>(TestEndpointUiState.Idle)
+    val backupTestState: StateFlow<TestEndpointUiState> = _backupTestState.asStateFlow()
 
     val dailyCheckInEnabled: StateFlow<Boolean> =
         _settingsState
@@ -116,11 +140,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty()) return
 
         viewModelScope.launch(Dispatchers.IO) {
-            ReminderPipeline.ingestText(
+            when (val result = ReminderPipeline.ingestText(
                 context = appContext,
                 rawText = trimmed,
                 source = ReminderSource.CHAT
-            )
+            )) {
+                is IngestResult.Scheduled -> Unit
+                is IngestResult.Queued -> Unit
+                is IngestResult.Failed -> _snackbarEvents.tryEmit(result.reason)
+            }
         }
     }
 
@@ -194,12 +222,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _breakingDownReminderId.value = reminderId
             try {
                 val nowMs = System.currentTimeMillis()
-                val result = GeminiApiClient.breakDownTask(
+                val result = OpenAiCompatibleClient.breakDownTaskWithFailover(
                     taskTitle = reminder.title,
                     nowMs = nowMs,
                     zoneId = ZoneId.systemDefault(),
-                    apiKey = settingsStore.apiKey,
-                    modelName = settingsStore.modelName
+                    primary = settingsStore.primaryEndpoint,
+                    backup = settingsStore.backupEndpoint
                 )
                 when (result) {
                     is BreakdownResult.Success -> {
@@ -311,17 +339,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _currentMonth.value = YearMonth.from(today)
     }
 
-    fun saveApiSettings(apiKey: String, modelName: String) {
-        val cleanKey = apiKey.trim()
-        val cleanModel = modelName.trim().ifEmpty { DEFAULT_MODEL_NAME }
-        settingsStore.apiKey = cleanKey
-        settingsStore.modelName = cleanModel
-        _settingsState.value = _settingsState.value.copy(
-            apiKey = cleanKey,
-            modelName = cleanModel
+    fun saveAiSettings(primary: AiEndpointConfig, backup: AiEndpointConfig) {
+        val cleanPrimary = AiEndpointConfig(
+            baseUrl = primary.baseUrl.trim().ifEmpty { SettingsStore.DEFAULT_PRIMARY_BASE_URL },
+            apiKey = primary.apiKey.trim(),
+            modelName = primary.modelName.trim().ifEmpty { SettingsStore.DEFAULT_PRIMARY_MODEL }
         )
-        if (cleanKey.isNotBlank()) {
+        val cleanBackup = AiEndpointConfig(
+            baseUrl = backup.baseUrl.trim(),
+            apiKey = backup.apiKey.trim(),
+            modelName = backup.modelName.trim()
+        )
+        settingsStore.primaryEndpoint = cleanPrimary
+        settingsStore.backupEndpoint = cleanBackup
+        _settingsState.value = _settingsState.value.copy(
+            primaryEndpoint = cleanPrimary,
+            backupEndpoint = cleanBackup
+        )
+        if (cleanPrimary.isConfigured || cleanBackup.isConfigured) {
             ReminderPipeline.enqueuePendingParseWork(appContext)
+        }
+    }
+
+    fun testPrimaryConnection(endpoint: AiEndpointConfig) {
+        runEndpointTest(endpoint, _primaryTestState)
+    }
+
+    fun testBackupConnection(endpoint: AiEndpointConfig) {
+        runEndpointTest(endpoint, _backupTestState)
+    }
+
+    fun clearPrimaryTestState() {
+        _primaryTestState.value = TestEndpointUiState.Idle
+    }
+
+    fun clearBackupTestState() {
+        _backupTestState.value = TestEndpointUiState.Idle
+    }
+
+    fun clearTestStates() {
+        clearPrimaryTestState()
+        clearBackupTestState()
+    }
+
+    private fun runEndpointTest(
+        endpoint: AiEndpointConfig,
+        targetState: MutableStateFlow<TestEndpointUiState>
+    ) {
+        if (targetState.value is TestEndpointUiState.Testing) return
+        val trimmed = AiEndpointConfig(
+            baseUrl = endpoint.baseUrl.trim(),
+            apiKey = endpoint.apiKey.trim(),
+            modelName = endpoint.modelName.trim()
+        )
+        targetState.value = TestEndpointUiState.Testing
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val result = OpenAiCompatibleClient.testConnection(trimmed)) {
+                is ConnectionTestResult.Success -> {
+                    targetState.value = TestEndpointUiState.Success(result.latencyMs)
+                }
+                is ConnectionTestResult.Failure -> {
+                    targetState.value = TestEndpointUiState.Error(result.message)
+                }
+            }
         }
     }
 
@@ -397,9 +477,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.toString()
     }
 
-    private companion object {
-        const val DEFAULT_MODEL_NAME = "gemini-2.5-flash-lite"
-    }
 }
 
 internal fun formatReminderDateTime(

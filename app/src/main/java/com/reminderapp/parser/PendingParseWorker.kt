@@ -21,12 +21,12 @@ class PendingParseWorker(
 
     override suspend fun doWork(): Result {
         val settings = SettingsStore(applicationContext)
-        val apiKey = settings.apiKey.trim()
-        if (apiKey.isEmpty()) {
+        val primary = settings.primaryEndpoint
+        val backup = settings.backupEndpoint
+        if (!primary.isConfigured && !backup.isConfigured) {
             return Result.success()
         }
 
-        val modelName = settings.modelName
         val db = AppDatabase.getInstance(applicationContext)
         val chatMessageDao = db.chatMessageDao()
         val reminderDao = db.reminderDao()
@@ -57,15 +57,15 @@ class PendingParseWorker(
             }
 
             when (
-                val result = GeminiApiClient.parseNaturalLanguage(
+                val result = OpenAiCompatibleClient.parseNaturalLanguageWithFailover(
                     text = userMsg.text,
                     createdAtMs = userMsg.timestampMs,
                     zoneId = zoneId,
-                    apiKey = apiKey,
-                    modelName = modelName
+                    primary = primary,
+                    backup = backup
                 )
             ) {
-                is GeminiResult.Success -> {
+                is AiParseResult.Success -> {
                     val parsed = result.parsed
                     val entity = ReminderEntity(
                         title = parsed.title,
@@ -111,16 +111,16 @@ class PendingParseWorker(
                     }
                 }
 
-                is GeminiResult.RetryableFailure -> {
+                is AiParseResult.RetryableFailure -> {
                     hadRetryable = true
                 }
 
-                is GeminiResult.PermanentFailure -> {
+                is AiParseResult.PermanentFailure -> {
                     chatMessageDao.update(
                         userMsg.copy(parseStatus = ParseStatus.FAILED)
                     )
                     val failText =
-                        "Couldn't schedule automatically — check API key/model or add a time like 'tomorrow 5pm'."
+                        "AI config error (${result.reason}) — check provider settings or include a time like 'tomorrow 5pm'."
                     if (matchingBot != null) {
                         chatMessageDao.update(
                             matchingBot.copy(

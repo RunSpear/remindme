@@ -7,16 +7,34 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var apiKey: String
-        get() = prefs.getString(KEY_API_KEY, DEFAULT_API_KEY) ?: DEFAULT_API_KEY
+    var primaryEndpoint: AiEndpointConfig
+        get() = AiEndpointConfig(
+            baseUrl = prefs.getString(KEY_PRIMARY_BASE_URL, DEFAULT_PRIMARY_BASE_URL)
+                ?: DEFAULT_PRIMARY_BASE_URL,
+            apiKey = prefs.getString(KEY_PRIMARY_API_KEY, "") ?: "",
+            modelName = prefs.getString(KEY_PRIMARY_MODEL_NAME, DEFAULT_PRIMARY_MODEL)
+                ?: DEFAULT_PRIMARY_MODEL
+        )
         set(value) {
-            prefs.edit().putString(KEY_API_KEY, value).apply()
+            prefs.edit()
+                .putString(KEY_PRIMARY_BASE_URL, value.baseUrl)
+                .putString(KEY_PRIMARY_API_KEY, value.apiKey)
+                .putString(KEY_PRIMARY_MODEL_NAME, value.modelName)
+                .apply()
         }
 
-    var modelName: String
-        get() = prefs.getString(KEY_MODEL_NAME, DEFAULT_MODEL_NAME) ?: DEFAULT_MODEL_NAME
+    var backupEndpoint: AiEndpointConfig
+        get() = AiEndpointConfig(
+            baseUrl = prefs.getString(KEY_BACKUP_BASE_URL, "") ?: "",
+            apiKey = prefs.getString(KEY_BACKUP_API_KEY, "") ?: "",
+            modelName = prefs.getString(KEY_BACKUP_MODEL_NAME, "") ?: ""
+        )
         set(value) {
-            prefs.edit().putString(KEY_MODEL_NAME, value).apply()
+            prefs.edit()
+                .putString(KEY_BACKUP_BASE_URL, value.baseUrl)
+                .putString(KEY_BACKUP_API_KEY, value.apiKey)
+                .putString(KEY_BACKUP_MODEL_NAME, value.modelName)
+                .apply()
         }
 
     var dailyCheckInEnabled: Boolean
@@ -38,15 +56,20 @@ class SettingsStore(context: Context) {
         }
 
     companion object {
+        const val DEFAULT_PRIMARY_BASE_URL = "https://api.groq.com/openai/v1"
+        const val DEFAULT_PRIMARY_MODEL = "qwen/qwen3.8-27b"
+
         private const val PREFS_NAME = "reminder_app_prefs"
-        private const val KEY_API_KEY = "api_key"
-        private const val KEY_MODEL_NAME = "model_name"
+        private const val KEY_PRIMARY_BASE_URL = "primary_base_url"
+        private const val KEY_PRIMARY_API_KEY = "primary_api_key"
+        private const val KEY_PRIMARY_MODEL_NAME = "primary_model_name"
+        private const val KEY_BACKUP_BASE_URL = "backup_base_url"
+        private const val KEY_BACKUP_API_KEY = "backup_api_key"
+        private const val KEY_BACKUP_MODEL_NAME = "backup_model_name"
         private const val KEY_DAILY_CHECKIN_ENABLED = "daily_checkin_enabled"
         private const val KEY_DAILY_CHECKIN_HOUR = "daily_checkin_hour"
         private const val KEY_DAILY_CHECKIN_MINUTE = "daily_checkin_minute"
 
-        private const val DEFAULT_API_KEY = ""
-        private const val DEFAULT_MODEL_NAME = "gemini-2.5-flash-lite"
         private const val DEFAULT_DAILY_CHECKIN_ENABLED = true
         private const val DEFAULT_DAILY_CHECKIN_HOUR = 21
         private const val DEFAULT_DAILY_CHECKIN_MINUTE = 0
