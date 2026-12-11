@@ -74,7 +74,8 @@ class PendingParseWorker(
                         status = ReminderStatus.PENDING,
                         isUrgentNag = parsed.isUrgent,
                         rolloverCount = 0,
-                        source = ReminderSource.CHAT
+                        source = ReminderSource.CHAT,
+                        containerId = userMsg.containerId
                     )
                     val reminderId = reminderDao.insert(entity)
                     val savedReminder = entity.copy(id = reminderId)
@@ -94,7 +95,8 @@ class PendingParseWorker(
                                 text = confirmationText,
                                 linkedReminderId = reminderId,
                                 parseStatus = ParseStatus.PARSED,
-                                messageType = MessageType.BOT_CONFIRMATION
+                                messageType = MessageType.BOT_CONFIRMATION,
+                                containerId = userMsg.containerId
                             )
                         )
                     } else {
@@ -105,7 +107,8 @@ class PendingParseWorker(
                                 timestampMs = userMsg.timestampMs + 1L,
                                 linkedReminderId = reminderId,
                                 parseStatus = ParseStatus.PARSED,
-                                messageType = MessageType.BOT_CONFIRMATION
+                                messageType = MessageType.BOT_CONFIRMATION,
+                                containerId = userMsg.containerId
                             )
                         )
                     }
@@ -125,7 +128,8 @@ class PendingParseWorker(
                         chatMessageDao.update(
                             matchingBot.copy(
                                 text = failText,
-                                parseStatus = ParseStatus.FAILED
+                                parseStatus = ParseStatus.FAILED,
+                                containerId = userMsg.containerId
                             )
                         )
                     } else {
@@ -136,7 +140,8 @@ class PendingParseWorker(
                                 timestampMs = userMsg.timestampMs + 1L,
                                 linkedReminderId = null,
                                 parseStatus = ParseStatus.FAILED,
-                                messageType = MessageType.BOT_QUEUED
+                                messageType = MessageType.BOT_QUEUED,
+                                containerId = userMsg.containerId
                             )
                         )
                     }
@@ -155,6 +160,7 @@ class PendingParseWorker(
     ): ChatMessageEntity? {
         return queuedBots.firstOrNull { bot ->
             if (bot.id in claimedBotIds) return@firstOrNull false
+            if (bot.containerId != userMsg.containerId) return@firstOrNull false
             val afterUser = bot.timestampMs > userMsg.timestampMs ||
                 (bot.timestampMs == userMsg.timestampMs && bot.id > userMsg.id)
             val beforeNextUser = nextUserMsg == null ||

@@ -35,14 +35,18 @@ object ReminderPipeline {
     private const val PENDING_PARSE_WORK_NAME = "pending_parse_queue"
     private const val QUEUED_BOT_TEXT = "Queued — will schedule once online."
 
-    private val CONFIRMATION_FORMATTER: DateTimeFormatter =
+    private val TIME_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+
+    private val DATE_TIME_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a", Locale.getDefault())
 
     suspend fun ingestText(
         context: Context,
         rawText: String,
         source: ReminderSource = ReminderSource.CHAT,
-        createdAtMs: Long = System.currentTimeMillis()
+        createdAtMs: Long = System.currentTimeMillis(),
+        containerId: Long = AppDatabase.DEFAULT_CONTAINER_ID
     ): IngestResult = withContext(Dispatchers.IO) {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
@@ -61,7 +65,8 @@ object ReminderPipeline {
             timestampMs = createdAtMs,
             linkedReminderId = null,
             parseStatus = ParseStatus.PARSED,
-            messageType = MessageType.USER_INPUT
+            messageType = MessageType.USER_INPUT,
+            containerId = containerId
         )
         val userMsgId = chatMessageDao.insert(userMessage)
 
@@ -75,7 +80,8 @@ object ReminderPipeline {
                 parsed = fastParsed,
                 source = source,
                 createdAtMs = createdAtMs,
-                zoneId = zoneId
+                zoneId = zoneId,
+                containerId = containerId
             )
             return@withContext IngestResult.Scheduled(saved)
         }
@@ -102,7 +108,8 @@ object ReminderPipeline {
                         parsed = aiResult.parsed,
                         source = source,
                         createdAtMs = createdAtMs,
-                        zoneId = zoneId
+                        zoneId = zoneId,
+                        containerId = containerId
                     )
                     return@withContext IngestResult.Scheduled(saved)
                 }
@@ -121,7 +128,8 @@ object ReminderPipeline {
                             timestampMs = createdAtMs + 1L,
                             linkedReminderId = null,
                             parseStatus = ParseStatus.FAILED,
-                            messageType = MessageType.BOT_QUEUED
+                            messageType = MessageType.BOT_QUEUED,
+                            containerId = containerId
                         )
                     )
                     return@withContext IngestResult.Failed(userMsgId, aiResult.reason)
@@ -147,7 +155,8 @@ object ReminderPipeline {
                 timestampMs = createdAtMs + 1L,
                 linkedReminderId = null,
                 parseStatus = ParseStatus.PENDING_PARSE,
-                messageType = MessageType.BOT_QUEUED
+                messageType = MessageType.BOT_QUEUED,
+                containerId = containerId
             )
         )
         enqueuePendingParseWork(appContext)
@@ -177,12 +186,55 @@ object ReminderPipeline {
 
     fun formatConfirmationText(
         reminder: ReminderEntity,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        nowMs: Long = System.currentTimeMillis()
     ): String {
-        val formatted = Instant.ofEpochMilli(reminder.triggerAtMs)
-            .atZone(zoneId)
-            .format(CONFIRMATION_FORMATTER)
-        return "Scheduled \"${reminder.title}\" for $formatted"
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
+        val triggerZdt = Instant.ofEpochMilli(reminder.triggerAtMs).atZone(zoneId)
+        val deltaMs = reminder.triggerAtMs - nowMs
+        val deltaMinutes = (deltaMs + 30_000L) / 60_000L
+        val title = reminder.title.trim()
+
+        val timeStr = triggerZdt.format(TIME_FORMATTER)
+        val today = nowZdt.toLocalDate()
+        val triggerDate = triggerZdt.toLocalDate()
+
+        val isRelativeMinutes = deltaMs > 0L && deltaMinutes < 60L
+        val seed = (reminder.id * 31L + title.lowercase(Locale.ROOT).hashCode().toLong()) and Long.MAX_VALUE
+
+        return if (isRelativeMinutes) {
+            val whenPhrase = when {
+                deltaMinutes == 0L -> "in under a minute"
+                deltaMinutes == 1L -> "in 1 min"
+                else -> "in $deltaMinutes mins"
+            }
+            val templates = listOf(
+                "On it! I'll nudge you $whenPhrase — $title",
+                "Got it — I'll ping you $whenPhrase: $title",
+                "Consider it done! I'll remind you $whenPhrase — $title",
+                "Right away — I'll check in $whenPhrase for $title"
+            )
+            templates[(seed % templates.size).toInt()]
+        } else if (triggerDate == today || triggerDate == today.plusDays(1)) {
+            val dayLabel = if (triggerDate == today) "today" else "tomorrow"
+            val whenPhrase = "$dayLabel at $timeStr"
+            val templates = listOf(
+                "Got it — I'll ping you $whenPhrase: $title",
+                "Locked in for $whenPhrase: $title",
+                "All set for $whenPhrase: $title",
+                "On it! I'll nudge you $whenPhrase — $title"
+            )
+            templates[(seed % templates.size).toInt()]
+        } else {
+            val whenPhrase = triggerZdt.format(DATE_TIME_FORMATTER)
+            val templates = listOf(
+                "All set for $whenPhrase: $title",
+                "Locked in for $whenPhrase: $title",
+                "Got it — I'll ping you on $whenPhrase: $title",
+                "Saved for $whenPhrase — $title"
+            )
+            templates[(seed % templates.size).toInt()]
+        }
     }
 
     private suspend fun saveAndScheduleReminder(
@@ -192,7 +244,8 @@ object ReminderPipeline {
         parsed: ParsedReminder,
         source: ReminderSource,
         createdAtMs: Long,
-        zoneId: ZoneId
+        zoneId: ZoneId,
+        containerId: Long
     ): ReminderEntity {
         val entity = ReminderEntity(
             title = parsed.title,
@@ -201,7 +254,8 @@ object ReminderPipeline {
             status = ReminderStatus.PENDING,
             isUrgentNag = parsed.isUrgent,
             rolloverCount = 0,
-            source = source
+            source = source,
+            containerId = containerId
         )
         val reminderId = reminderDao.insert(entity)
         val savedReminder = entity.copy(id = reminderId)
@@ -209,12 +263,13 @@ object ReminderPipeline {
 
         chatMessageDao.insert(
             ChatMessageEntity(
-                text = formatConfirmationText(savedReminder, zoneId),
+                text = formatConfirmationText(savedReminder, zoneId, createdAtMs),
                 isFromUser = false,
                 timestampMs = createdAtMs + 1L,
                 linkedReminderId = reminderId,
                 parseStatus = ParseStatus.PARSED,
-                messageType = MessageType.BOT_CONFIRMATION
+                messageType = MessageType.BOT_CONFIRMATION,
+                containerId = containerId
             )
         )
         return savedReminder
