@@ -18,6 +18,7 @@ import com.reminderapp.parser.BreakdownResult
 import com.reminderapp.parser.BreakdownStep
 import com.reminderapp.parser.GeminiApiClient
 import com.reminderapp.parser.ReminderPipeline
+import com.reminderapp.service.DailyCheckInScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -369,6 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dailyCheckInHour = safeHour,
             dailyCheckInMinute = safeMinute
         )
+        DailyCheckInScheduler.scheduleDailyCheckIn(appContext)
     }
 
     private fun encodeBreakdownProposalJson(
