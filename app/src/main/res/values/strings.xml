@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RemindMe</string>
+    <string name="quick_tile_label">Quick Remind</string>
+    <string name="quick_capture_label">RemindMe</string>
 </resources>
