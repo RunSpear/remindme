@@ -9,6 +9,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +32,15 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +76,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.reminderapp.data.AiEndpointConfig
+import com.reminderapp.data.SettingsStore
 import com.reminderapp.data.entity.VipContactEntity
 import com.reminderapp.engine.AlarmScheduler
 import kotlinx.coroutines.delay
@@ -80,12 +91,42 @@ private data class PermissionStatuses(
     val notificationAccessGranted: Boolean
 )
 
+private data class AiProviderPreset(
+    val label: String,
+    val baseUrl: String,
+    val modelName: String
+)
+
+private val AI_PROVIDER_PRESETS = listOf(
+    AiProviderPreset(
+        label = "Groq",
+        baseUrl = "https://api.groq.com/openai/v1",
+        modelName = "qwen/qwen3.8-27b"
+    ),
+    AiProviderPreset(
+        label = "OpenRouter Free",
+        baseUrl = "https://openrouter.ai/api/v1",
+        modelName = "openrouter/free"
+    ),
+    AiProviderPreset(
+        label = "Gemini",
+        baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        modelName = "gemini-3.8-flash"
+    )
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     settingsState: SettingsUiState,
+    primaryTestState: TestEndpointUiState,
+    backupTestState: TestEndpointUiState,
     vipContacts: List<VipContactEntity>,
-    onSaveApiSettings: (String, String) -> Unit,
+    onSaveAiSettings: (AiEndpointConfig, AiEndpointConfig) -> Unit,
+    onTestPrimary: (AiEndpointConfig) -> Unit,
+    onTestBackup: (AiEndpointConfig) -> Unit,
+    onClearPrimaryTest: () -> Unit = {},
+    onClearBackupTest: () -> Unit = {},
     onAddVipContact: (String, Int) -> Unit,
     onToggleVipContact: (VipContactEntity, Boolean) -> Unit,
     onDeleteVipContact: (VipContactEntity) -> Unit,
@@ -96,9 +137,29 @@ fun SettingsSheet(
     val lifecycleOwner = LocalLifecycleOwner.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var apiKeyInput by remember(settingsState.apiKey) { mutableStateOf(settingsState.apiKey) }
-    var modelNameInput by remember(settingsState.modelName) { mutableStateOf(settingsState.modelName) }
-    var showApiKey by remember { mutableStateOf(false) }
+    var primaryBaseUrl by remember(settingsState.primaryEndpoint) {
+        mutableStateOf(settingsState.primaryEndpoint.baseUrl)
+    }
+    var primaryApiKey by remember(settingsState.primaryEndpoint) {
+        mutableStateOf(settingsState.primaryEndpoint.apiKey)
+    }
+    var primaryModelName by remember(settingsState.primaryEndpoint) {
+        mutableStateOf(settingsState.primaryEndpoint.modelName)
+    }
+
+    var backupBaseUrl by remember(settingsState.backupEndpoint) {
+        mutableStateOf(settingsState.backupEndpoint.baseUrl)
+    }
+    var backupApiKey by remember(settingsState.backupEndpoint) {
+        mutableStateOf(settingsState.backupEndpoint.apiKey)
+    }
+    var backupModelName by remember(settingsState.backupEndpoint) {
+        mutableStateOf(settingsState.backupEndpoint.modelName)
+    }
+
+    var backupExpanded by remember {
+        mutableStateOf(settingsState.backupEndpoint.isConfigured)
+    }
     var showSavedBadge by remember { mutableStateOf(false) }
 
     var newVipName by remember { mutableStateOf("") }
@@ -153,87 +214,210 @@ fun SettingsSheet(
                 fontWeight = FontWeight.SemiBold
             )
 
-            // Gemini AI Section
+            // Primary AI Provider Section
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Gemini AI",
+                    text = "Primary AI Provider",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = {
-                        apiKeyInput = it
+
+                AiEndpointEditorSection(
+                    baseUrl = primaryBaseUrl,
+                    onBaseUrlChange = {
+                        primaryBaseUrl = it
                         showSavedBadge = false
+                        onClearPrimaryTest()
                     },
-                    label = { Text("Gemini API Key") },
-                    placeholder = { Text("AIza...") },
-                    singleLine = true,
-                    visualTransformation = if (showApiKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
+                    apiKey = primaryApiKey,
+                    onApiKeyChange = {
+                        primaryApiKey = it
+                        showSavedBadge = false
+                        onClearPrimaryTest()
                     },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
-                            Icon(
-                                imageVector = if (showApiKey) {
-                                    Icons.Rounded.VisibilityOff
-                                } else {
-                                    Icons.Rounded.Visibility
-                                },
-                                contentDescription = if (showApiKey) "Hide API key" else "Show API key"
+                    modelName = primaryModelName,
+                    onModelNameChange = {
+                        primaryModelName = it
+                        showSavedBadge = false
+                        onClearPrimaryTest()
+                    },
+                    onSelectPreset = { preset ->
+                        primaryBaseUrl = preset.baseUrl
+                        primaryModelName = preset.modelName
+                        showSavedBadge = false
+                        onClearPrimaryTest()
+                    },
+                    baseUrlPlaceholder = SettingsStore.DEFAULT_PRIMARY_BASE_URL,
+                    modelPlaceholder = SettingsStore.DEFAULT_PRIMARY_MODEL,
+                    testButtonLabel = "Test Primary",
+                    testState = primaryTestState,
+                    onTestConnection = {
+                        onTestPrimary(
+                            AiEndpointConfig(
+                                baseUrl = primaryBaseUrl,
+                                apiKey = primaryApiKey,
+                                modelName = primaryModelName
                             )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = modelNameInput,
-                    onValueChange = {
-                        modelNameInput = it
-                        showSavedBadge = false
-                    },
-                    label = { Text("Model Name") },
-                    placeholder = { Text("gemini-2.5-flash-lite") },
-                    supportingText = {
-                        Text("Used for queued natural language parsing and task breakdown.")
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            onSaveApiSettings(apiKeyInput, modelNameInput)
-                            showSavedBadge = true
-                        }
-                    ) {
-                        Text("Save")
+                        )
                     }
-                    if (showSavedBadge) {
+                )
+            }
+
+            // Collapsible Backup AI Provider Section
+            val isBackupActive = backupBaseUrl.isNotBlank() &&
+                backupApiKey.isNotBlank() &&
+                backupModelName.isNotBlank()
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { backupExpanded = !backupExpanded }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Backup AI Provider (Optional)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Surface(
+                                color = if (isBackupActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (isBackupActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isBackupActive) "Active" else "Off",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                             Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Saved",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                imageVector = if (backupExpanded) {
+                                    Icons.Rounded.ExpandLess
+                                } else {
+                                    Icons.Rounded.ExpandMore
+                                },
+                                contentDescription = if (backupExpanded) {
+                                    "Collapse backup AI provider"
+                                } else {
+                                    "Expand backup AI provider"
+                                },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+
+                AnimatedVisibility(visible = backupExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AiEndpointEditorSection(
+                            baseUrl = backupBaseUrl,
+                            onBaseUrlChange = {
+                                backupBaseUrl = it
+                                showSavedBadge = false
+                                onClearBackupTest()
+                            },
+                            apiKey = backupApiKey,
+                            onApiKeyChange = {
+                                backupApiKey = it
+                                showSavedBadge = false
+                                onClearBackupTest()
+                            },
+                            modelName = backupModelName,
+                            onModelNameChange = {
+                                backupModelName = it
+                                showSavedBadge = false
+                                onClearBackupTest()
+                            },
+                            onSelectPreset = { preset ->
+                                backupBaseUrl = preset.baseUrl
+                                backupModelName = preset.modelName
+                                showSavedBadge = false
+                                onClearBackupTest()
+                            },
+                            baseUrlPlaceholder = "https://openrouter.ai/api/v1",
+                            modelPlaceholder = "openrouter/free",
+                            testButtonLabel = "Test Backup",
+                            testState = backupTestState,
+                            onTestConnection = {
+                                onTestBackup(
+                                    AiEndpointConfig(
+                                        baseUrl = backupBaseUrl,
+                                        apiKey = backupApiKey,
+                                        modelName = backupModelName
+                                    )
+                                )
+                            }
+                        )
+                        Text(
+                            text = "Auto-enabled when all 3 fields are filled. Clear to disable.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onSaveAiSettings(
+                            AiEndpointConfig(
+                                baseUrl = primaryBaseUrl,
+                                apiKey = primaryApiKey,
+                                modelName = primaryModelName
+                            ),
+                            AiEndpointConfig(
+                                baseUrl = backupBaseUrl,
+                                apiKey = backupApiKey,
+                                modelName = backupModelName
+                            )
+                        )
+                        showSavedBadge = true
+                    }
+                ) {
+                    Text("Save AI Settings")
+                }
+                if (showSavedBadge) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -437,6 +621,126 @@ fun SettingsSheet(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AiEndpointEditorSection(
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    modelName: String,
+    onModelNameChange: (String) -> Unit,
+    onSelectPreset: (AiProviderPreset) -> Unit,
+    baseUrlPlaceholder: String,
+    modelPlaceholder: String,
+    testButtonLabel: String,
+    testState: TestEndpointUiState,
+    onTestConnection: () -> Unit
+) {
+    var showApiKey by remember { mutableStateOf(false) }
+    val isTesting = testState is TestEndpointUiState.Testing
+    val successColor = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AI_PROVIDER_PRESETS.forEach { preset ->
+                val isSelected = baseUrl.trim().equals(preset.baseUrl, ignoreCase = true) &&
+                    modelName.trim() == preset.modelName
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectPreset(preset) },
+                    label = { Text(preset.label) }
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = onBaseUrlChange,
+            label = { Text("Base URL") },
+            placeholder = { Text(baseUrlPlaceholder) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = onApiKeyChange,
+            label = { Text("API Key") },
+            placeholder = { Text("sk-... or gsk_...") },
+            singleLine = true,
+            visualTransformation = if (showApiKey) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = { showApiKey = !showApiKey }) {
+                    Icon(
+                        imageVector = if (showApiKey) {
+                            Icons.Rounded.VisibilityOff
+                        } else {
+                            Icons.Rounded.Visibility
+                        },
+                        contentDescription = if (showApiKey) "Hide API key" else "Show API key"
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = modelName,
+            onValueChange = onModelNameChange,
+            label = { Text("Model Name") },
+            placeholder = { Text(modelPlaceholder) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+                onClick = onTestConnection,
+                enabled = !isTesting
+            ) {
+                if (isTesting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(testButtonLabel)
+            }
+
+            when (testState) {
+                TestEndpointUiState.Idle,
+                TestEndpointUiState.Testing -> Unit
+                is TestEndpointUiState.Success -> {
+                    Text(
+                        text = "Connected (${testState.latencyMs} ms)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = successColor
+                    )
+                }
+                is TestEndpointUiState.Error -> {
+                    Text(
+                        text = testState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit
 sealed class IngestResult {
     data class Scheduled(val reminder: ReminderEntity) : IngestResult()
     data class Queued(val userMessageId: Long) : IngestResult()
+    data class Failed(val userMessageId: Long, val reason: String) : IngestResult()
 }
 
 object ReminderPipeline {
@@ -79,28 +80,56 @@ object ReminderPipeline {
             return@withContext IngestResult.Scheduled(saved)
         }
 
-        // Tier 2: Gemini natural-language parser (when API key is configured)
+        // Tier 2: OpenAI-compatible natural-language parser with primary + backup failover
         val settings = SettingsStore(appContext)
-        val apiKey = settings.apiKey.trim()
-        if (apiKey.isNotEmpty()) {
-            val geminiResult = GeminiApiClient.parseNaturalLanguage(
-                text = trimmed,
-                createdAtMs = createdAtMs,
-                zoneId = zoneId,
-                apiKey = apiKey,
-                modelName = settings.modelName
-            )
-            if (geminiResult is GeminiResult.Success) {
-                val saved = saveAndScheduleReminder(
-                    appContext = appContext,
-                    reminderDao = reminderDao,
-                    chatMessageDao = chatMessageDao,
-                    parsed = geminiResult.parsed,
-                    source = source,
+        val primary = settings.primaryEndpoint
+        val backup = settings.backupEndpoint
+        if (primary.isConfigured || backup.isConfigured) {
+            when (
+                val aiResult = OpenAiCompatibleClient.parseNaturalLanguageWithFailover(
+                    text = trimmed,
                     createdAtMs = createdAtMs,
-                    zoneId = zoneId
+                    zoneId = zoneId,
+                    primary = primary,
+                    backup = backup
                 )
-                return@withContext IngestResult.Scheduled(saved)
+            ) {
+                is AiParseResult.Success -> {
+                    val saved = saveAndScheduleReminder(
+                        appContext = appContext,
+                        reminderDao = reminderDao,
+                        chatMessageDao = chatMessageDao,
+                        parsed = aiResult.parsed,
+                        source = source,
+                        createdAtMs = createdAtMs,
+                        zoneId = zoneId
+                    )
+                    return@withContext IngestResult.Scheduled(saved)
+                }
+
+                is AiParseResult.PermanentFailure -> {
+                    chatMessageDao.update(
+                        userMessage.copy(
+                            id = userMsgId,
+                            parseStatus = ParseStatus.FAILED
+                        )
+                    )
+                    chatMessageDao.insert(
+                        ChatMessageEntity(
+                            text = "AI config error (${aiResult.reason}) — check provider settings or include a time like 'tomorrow 5pm'.",
+                            isFromUser = false,
+                            timestampMs = createdAtMs + 1L,
+                            linkedReminderId = null,
+                            parseStatus = ParseStatus.FAILED,
+                            messageType = MessageType.BOT_QUEUED
+                        )
+                    )
+                    return@withContext IngestResult.Failed(userMsgId, aiResult.reason)
+                }
+
+                is AiParseResult.RetryableFailure -> {
+                    // Fall through to Tier 3 for offline/retryable errors
+                }
             }
         }
 

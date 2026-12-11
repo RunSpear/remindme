@@ -84,6 +84,8 @@ private fun ReminderAppRoot(
     val currentMonth by viewModel.currentMonth.collectAsState()
     val vipContacts by viewModel.vipContacts.collectAsState()
     val settingsState by viewModel.settingsState.collectAsState()
+    val primaryTestState by viewModel.primaryTestState.collectAsState()
+    val backupTestState by viewModel.backupTestState.collectAsState()
     val breakingDownReminderId by viewModel.breakingDownReminderId.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -186,13 +188,22 @@ private fun ReminderAppRoot(
     if (showSettings) {
         SettingsSheet(
             settingsState = settingsState,
+            primaryTestState = primaryTestState,
+            backupTestState = backupTestState,
             vipContacts = vipContacts,
-            onSaveApiSettings = viewModel::saveApiSettings,
+            onSaveAiSettings = viewModel::saveAiSettings,
+            onTestPrimary = viewModel::testPrimaryConnection,
+            onTestBackup = viewModel::testBackupConnection,
+            onClearPrimaryTest = viewModel::clearPrimaryTestState,
+            onClearBackupTest = viewModel::clearBackupTestState,
             onAddVipContact = viewModel::addVipContact,
             onToggleVipContact = viewModel::toggleVipContact,
             onDeleteVipContact = viewModel::deleteVipContact,
             onSetDailyCheckIn = viewModel::setDailyCheckIn,
-            onDismiss = { showSettings = false }
+            onDismiss = {
+                viewModel.clearTestStates()
+                showSettings = false
+            }
         )
     }
 }
