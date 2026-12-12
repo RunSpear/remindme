@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.entity.ChatMessageEntity
 import com.reminderapp.data.entity.MessageType
 import com.reminderapp.data.entity.ParseStatus
@@ -58,6 +59,7 @@ class VipWatchWorker(
         )
 
         NotificationHelper.showReminderNotification(applicationContext, savedReminder)
+        ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
         Result.success()
     }
 

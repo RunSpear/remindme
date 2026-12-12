@@ -16,6 +16,9 @@ interface ChatMessageDao {
     @Query("SELECT * FROM chat_messages WHERE containerId = :containerId ORDER BY timestampMs ASC, id ASC")
     fun observeByContainer(containerId: Long): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages WHERE containerId = :containerId ORDER BY timestampMs DESC, id DESC LIMIT :limit")
+    suspend fun getRecentByContainer(containerId: Long, limit: Int = 6): List<ChatMessageEntity>
+
     @Insert
     suspend fun insert(message: ChatMessageEntity): Long
 

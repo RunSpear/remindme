@@ -162,7 +162,6 @@ private fun ReminderAppRoot(
     val settingsState by viewModel.settingsState.collectAsState()
     val primaryTestState by viewModel.primaryTestState.collectAsState()
     val backupTestState by viewModel.backupTestState.collectAsState()
-    val breakingDownReminderId by viewModel.breakingDownReminderId.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -220,15 +219,14 @@ private fun ReminderAppRoot(
                             activeContainer = activeContainer,
                             messages = chatMessages,
                             remindersById = remindersById,
-                            breakingDownReminderId = breakingDownReminderId,
                             isAiThinking = isAiThinking,
                             onSendMessage = viewModel::sendMessage,
                             onMarkDone = viewModel::markDone,
                             onToggleUrgent = viewModel::toggleUrgent,
                             onDeleteReminder = viewModel::deleteReminder,
                             onEditReminder = viewModel::editReminder,
-                            onRequestBreakdown = viewModel::requestBreakdown,
                             onAddBreakdownSteps = viewModel::addBreakdownSteps,
+                            onOpenSettings = { showSettings = true },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -359,6 +357,11 @@ private fun ReminderAppRoot(
             onSetDailyCheckIn = viewModel::setDailyCheckIn,
             onSetAppTheme = viewModel::setAppTheme,
             onSetAppearanceMode = viewModel::setAppearanceMode,
+            onConnectObsidianVault = viewModel::connectObsidianVault,
+            onDisconnectObsidianVault = viewModel::disconnectObsidianVault,
+            onSetObsidianAutoSync = viewModel::setObsidianAutoSync,
+            onToggleObsidianContextFile = viewModel::toggleObsidianContextFile,
+            onRefreshObsidianFiles = viewModel::refreshObsidianVaultState,
             onDismiss = {
                 viewModel.clearTestStates()
                 showSettings = false

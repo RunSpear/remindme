@@ -149,6 +149,7 @@ class QuickCaptureActivity : ComponentActivity() {
                     is IngestResult.Scheduled -> "Scheduled: ${result.reminder.title}"
                     is IngestResult.Queued -> "Queued — will schedule once online"
                     is IngestResult.Failed -> "AI config error: ${result.reason}"
+                    is IngestResult.Handled -> result.summary
                 }
                 Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()
                 finish()

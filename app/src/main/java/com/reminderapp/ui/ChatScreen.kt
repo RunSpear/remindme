@@ -1,6 +1,7 @@
 package com.reminderapp.ui
 
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -9,6 +10,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,26 +44,28 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -81,15 +88,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
@@ -102,6 +113,8 @@ import com.reminderapp.data.entity.ParseStatus
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.parser.BreakdownStep
+import com.reminderapp.parser.SlashCommandSpec
+import com.reminderapp.parser.SlashCommands
 import com.reminderapp.ui.theme.ExpressiveMotion
 import org.json.JSONObject
 import java.time.Instant
@@ -142,23 +155,27 @@ fun ChatScreen(
     activeContainer: ChatContainerEntity,
     messages: List<ChatMessageEntity>,
     remindersById: Map<Long, ReminderEntity>,
-    breakingDownReminderId: Long?,
     isAiThinking: Boolean,
     onSendMessage: (String) -> Unit,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
     onEditReminder: (Long, String, Long) -> Unit,
-    onRequestBreakdown: (Long) -> Unit,
     onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val zoneId = remember { ZoneId.systemDefault() }
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var inputFieldValue by remember { mutableStateOf(TextFieldValue("")) }
     var isUrgentMode by rememberSaveable { mutableStateOf(false) }
     var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
     val listState = rememberLazyListState()
+    val composerFocusRequester = remember { FocusRequester() }
+
+    val slashSuggestions = remember(inputFieldValue.text) {
+        SlashCommands.filterForInput(inputFieldValue.text)
+    }
 
     val feedItems = remember(messages, zoneId) {
         buildChatFeedItems(messages = messages, zoneId = zoneId)
@@ -172,10 +189,11 @@ fun ChatScreen(
     }
 
     val submitMessage = {
-        val trimmed = inputText.trim()
+        val trimmed = inputFieldValue.text.trim()
         if (trimmed.isNotEmpty()) {
             val outbound = if (
                 isUrgentMode &&
+                !trimmed.startsWith("/") &&
                 !trimmed.startsWith("!") &&
                 !trimmed.contains("urgent", ignoreCase = true)
             ) {
@@ -185,7 +203,7 @@ fun ChatScreen(
             }
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onSendMessage(outbound)
-            inputText = ""
+            inputFieldValue = TextFieldValue("")
             isUrgentMode = false
         }
     }
@@ -231,13 +249,12 @@ fun ChatScreen(
                                     reminder = item.message.linkedReminderId?.let { remindersById[it] },
                                     isGroupStart = item.isGroupStart,
                                     isGroupEnd = item.isGroupEnd,
-                                    breakingDownReminderId = breakingDownReminderId,
                                     onMarkDone = onMarkDone,
                                     onToggleUrgent = onToggleUrgent,
                                     onDeleteReminder = onDeleteReminder,
                                     onOpenEdit = { reminder -> editingReminder = reminder },
-                                    onRequestBreakdown = onRequestBreakdown,
-                                    onAddBreakdownSteps = onAddBreakdownSteps
+                                    onAddBreakdownSteps = onAddBreakdownSteps,
+                                    onOpenSettings = onOpenSettings
                                 )
                             }
                         }
@@ -254,17 +271,47 @@ fun ChatScreen(
             }
         }
 
-        FloatingChatComposer(
-            containerName = activeContainer.name,
-            value = inputText,
-            isUrgentMode = isUrgentMode,
-            onValueChange = { inputText = it },
-            onToggleUrgent = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                isUrgentMode = !isUrgentMode
-            },
-            onSend = submitMessage
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            AnimatedVisibility(
+                visible = slashSuggestions.isNotEmpty(),
+                enter = fadeIn() + slideInVertically(
+                    animationSpec = ExpressiveMotion.spatialBouncy(),
+                    initialOffsetY = { it / 2 }
+                ),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 })
+            ) {
+                SlashCommandPalette(
+                    suggestions = slashSuggestions,
+                    onSelectCommand = { spec ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val replacement = "${spec.command} "
+                        inputFieldValue = TextFieldValue(
+                            text = replacement,
+                            selection = TextRange(replacement.length)
+                        )
+                        composerFocusRequester.requestFocus()
+                    }
+                )
+            }
+
+            FloatingChatComposer(
+                containerName = activeContainer.name,
+                value = inputFieldValue,
+                isUrgentMode = isUrgentMode,
+                focusRequester = composerFocusRequester,
+                onValueChange = { inputFieldValue = it },
+                onToggleUrgent = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    isUrgentMode = !isUrgentMode
+                },
+                onSend = submitMessage
+            )
+        }
     }
 
     editingReminder?.let { target ->
@@ -477,13 +524,12 @@ private fun ChatMessageItem(
     reminder: ReminderEntity?,
     isGroupStart: Boolean,
     isGroupEnd: Boolean,
-    breakingDownReminderId: Long?,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
     onOpenEdit: (ReminderEntity) -> Unit,
-    onRequestBreakdown: (Long) -> Unit,
-    onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit
+    onAddBreakdownSteps: (Long, List<BreakdownStep>) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val shape = bubbleShape(
         isFromUser = message.isFromUser,
@@ -520,13 +566,10 @@ private fun ChatMessageItem(
                     reminder = reminder,
                     shape = shape,
                     showTimestamp = isGroupEnd,
-                    isBreakingDown = reminder != null && breakingDownReminderId == reminder.id,
-                    isAnyBreakdownInFlight = breakingDownReminderId != null,
                     onMarkDone = onMarkDone,
                     onToggleUrgent = onToggleUrgent,
                     onDeleteReminder = onDeleteReminder,
-                    onOpenEdit = onOpenEdit,
-                    onRequestBreakdown = onRequestBreakdown
+                    onOpenEdit = onOpenEdit
                 )
             }
             message.messageType == MessageType.BREAKDOWN_PROPOSAL -> {
@@ -537,12 +580,27 @@ private fun ChatMessageItem(
                     onAddBreakdownSteps = onAddBreakdownSteps
                 )
             }
+            message.messageType == MessageType.BOT_LIST -> {
+                UpcomingListBotBubble(
+                    message = message,
+                    shape = shape,
+                    showTimestamp = isGroupEnd
+                )
+            }
+            message.messageType == MessageType.BOT_ALARM -> {
+                AlarmBotBubble(
+                    message = message,
+                    shape = shape,
+                    showTimestamp = isGroupEnd
+                )
+            }
             else -> {
                 GenericBotBubble(
                     text = message.text,
                     timestampMs = message.timestampMs,
                     shape = shape,
-                    showTimestamp = isGroupEnd
+                    showTimestamp = isGroupEnd,
+                    onOpenSettings = onOpenSettings
                 )
             }
         }
@@ -622,13 +680,10 @@ private fun ConfirmationBotBubble(
     reminder: ReminderEntity?,
     shape: RoundedCornerShape,
     showTimestamp: Boolean,
-    isBreakingDown: Boolean,
-    isAnyBreakdownInFlight: Boolean,
     onMarkDone: (Long) -> Unit,
     onToggleUrgent: (Long) -> Unit,
     onDeleteReminder: (Long) -> Unit,
-    onOpenEdit: (ReminderEntity) -> Unit,
-    onRequestBreakdown: (Long) -> Unit
+    onOpenEdit: (ReminderEntity) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     val isDone = reminder?.status == ReminderStatus.DONE
@@ -781,26 +836,6 @@ private fun ConfirmationBotBubble(
                                 )
                             }
                         )
-                        AssistChip(
-                            onClick = { onRequestBreakdown(reminder.id) },
-                            enabled = !isAnyBreakdownInFlight,
-                            label = { Text(if (isBreakingDown) "Breaking down…" else "Break down") },
-                            leadingIcon = {
-                                if (isBreakingDown) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            },
-                            colors = AssistChipDefaults.assistChipColors()
-                        )
                     }
                 } else {
                     Text(
@@ -934,6 +969,7 @@ private data class ProposalStepUi(
 
 private data class ProposalPayload(
     val parentTitle: String,
+    val replyText: String,
     val baseMs: Long,
     val added: Boolean,
     val steps: List<ProposalStepUi>
@@ -943,6 +979,7 @@ private fun parseBreakdownProposalPayload(jsonText: String): ProposalPayload? {
     return try {
         val root = JSONObject(jsonText)
         val parentTitle = root.optString("parentTitle", "").trim()
+        val replyText = root.optString("reply", "").trim()
         val baseMs = root.optLong("baseMs", System.currentTimeMillis())
         val added = root.optBoolean("added", false)
         val stepsArr = root.optJSONArray("steps") ?: return null
@@ -953,20 +990,28 @@ private fun parseBreakdownProposalPayload(jsonText: String): ProposalPayload? {
                 if (title.isEmpty()) continue
                 val offsetMinutes = obj.optInt("offsetMinutes", (i + 1) * 15).coerceAtLeast(1)
                 val durationMinutes = obj.optInt("durationMinutes", 20).coerceAtLeast(1)
+                val triggerAtMs = if (obj.has("triggerAtMs") && !obj.isNull("triggerAtMs")) {
+                    obj.optLong("triggerAtMs").takeIf { it > 0L }
+                } else {
+                    null
+                }
+                val isUrgent = obj.optBoolean("isUrgent", false)
                 val selected = obj.optBoolean("selected", true)
                 add(
                     ProposalStepUi(
                         step = BreakdownStep(
                             title = title,
                             offsetMinutes = offsetMinutes,
-                            durationMinutes = durationMinutes
+                            durationMinutes = durationMinutes,
+                            triggerAtMs = triggerAtMs,
+                            isUrgent = isUrgent
                         ),
                         selected = selected
                     )
                 )
             }
         }
-        if (steps.isEmpty()) null else ProposalPayload(parentTitle, baseMs, added, steps)
+        if (steps.isEmpty()) null else ProposalPayload(parentTitle, replyText, baseMs, added, steps)
     } catch (_: Exception) {
         null
     }
@@ -987,7 +1032,8 @@ private fun BreakdownProposalBubble(
             text = message.text,
             timestampMs = message.timestampMs,
             shape = shape,
-            showTimestamp = showTimestamp
+            showTimestamp = showTimestamp,
+            onOpenSettings = {}
         )
         return
     }
@@ -1026,10 +1072,10 @@ private fun BreakdownProposalBubble(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = if (payload.parentTitle.isNotBlank()) {
-                            "Suggested breakdown for ${payload.parentTitle}"
-                        } else {
-                            "Suggested breakdown"
+                        text = when {
+                            payload.replyText.isNotBlank() -> payload.replyText
+                            payload.parentTitle.isNotBlank() -> "Plan for ${payload.parentTitle}"
+                            else -> "Suggested plan"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -1048,9 +1094,15 @@ private fun BreakdownProposalBubble(
                     ) {
                         payload.steps.forEachIndexed { index, item ->
                             val isChecked = checkedStates.getOrElse(index) { false }
-                            val stepTime = formatReminderTime(
-                                payload.baseMs + item.step.offsetMinutes * 60_000L
-                            )
+                            val subtitleText = if (item.step.triggerAtMs != null) {
+                                formatReminderDateTime(item.step.triggerAtMs) +
+                                    if (item.step.isUrgent) " · Urgent" else ""
+                            } else {
+                                val stepTime = formatReminderTime(
+                                    payload.baseMs + item.step.offsetMinutes * 60_000L
+                                )
+                                "~${item.step.durationMinutes}m · +${item.step.offsetMinutes}m ($stepTime)"
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1083,7 +1135,7 @@ private fun BreakdownProposalBubble(
                                         }
                                     )
                                     Text(
-                                        text = "~${item.step.durationMinutes}m · +${item.step.offsetMinutes}m ($stepTime)",
+                                        text = subtitleText,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1125,12 +1177,29 @@ private fun BreakdownProposalBubble(
 }
 
 @Composable
-private fun GenericBotBubble(
-    text: String,
-    timestampMs: Long,
+private fun UpcomingListBotBubble(
+    message: ChatMessageEntity,
     shape: RoundedCornerShape,
     showTimestamp: Boolean
 ) {
+    val items = remember(message.id, message.text) {
+        runCatching {
+            val arr = JSONObject(message.text).optJSONArray("items") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        Triple(
+                            obj.optString("title", ""),
+                            obj.optLong("triggerAtMs", 0L),
+                            obj.optString("space", "") to obj.optBoolean("isUrgent", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -1139,22 +1208,292 @@ private fun GenericBotBubble(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = shape,
-            modifier = Modifier.widthIn(max = 300.dp)
+            modifier = Modifier.widthIn(max = 336.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (items.isEmpty()) {
+                            "You're all clear — no upcoming reminders"
+                        } else {
+                            "Upcoming (${items.size})"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (items.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items.forEachIndexed { index, (title, triggerAtMs, meta) ->
+                                val (space, isUrgent) = meta
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isUrgent) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsActive,
+                                                contentDescription = "Urgent",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${formatReminderDateTime(triggerAtMs)} · $space",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (index < items.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showTimestamp) {
+                    Text(
+                        text = formatReminderTime(message.timestampMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlarmBotBubble(
+    message: ChatMessageEntity,
+    shape: RoundedCornerShape,
+    showTimestamp: Boolean
+) {
+    val parsed = remember(message.id, message.text) {
+        runCatching {
+            val obj = JSONObject(message.text)
+            Triple(
+                obj.optString("reply", ""),
+                obj.optString("timeLabel", ""),
+                obj.optString("label", "Alarm")
+            )
+        }.getOrNull()
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = shape,
+            modifier = Modifier.widthIn(max = 330.dp)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (parsed != null) {
+                    if (parsed.first.isNotBlank()) {
+                        Text(
+                            text = parsed.first,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Alarm,
+                                contentDescription = "Alarm set",
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = parsed.second,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = parsed.third,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+
+                if (showTimestamp) {
+                    Text(
+                        text = formatReminderTime(message.timestampMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenericBotBubble(
+    text: String,
+    timestampMs: Long,
+    shape: RoundedCornerShape,
+    showTimestamp: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    val hintPayload = remember(text) {
+        if (text.trimStart().startsWith("{")) {
+            runCatching {
+                val obj = JSONObject(text)
+                val body = obj.optString("text", "")
+                val action = obj.optString("action", "")
+                if (body.isNotBlank()) body to action else null
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val displayText = hintPayload?.first ?: text
+    val action = hintPayload?.second.orEmpty()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = shape,
+            modifier = Modifier.widthIn(max = 310.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = text,
+                    text = displayText,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (action == "open_settings") {
+                    AssistChip(
+                        onClick = onOpenSettings,
+                        label = { Text("Open Settings") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
                 if (showTimestamp) {
                     Text(
                         text = formatReminderTime(timestampMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlashCommandPalette(
+    suggestions: List<SlashCommandSpec>,
+    onSelectCommand: (SlashCommandSpec) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 4.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 6.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                suggestions.forEach { spec ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectCommand(spec) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = spec.command,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = spec.hint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -1208,13 +1547,14 @@ private fun TypingIndicatorBubble() {
 @Composable
 private fun FloatingChatComposer(
     containerName: String,
-    value: String,
+    value: TextFieldValue,
     isUrgentMode: Boolean,
-    onValueChange: (String) -> Unit,
+    focusRequester: FocusRequester,
+    onValueChange: (TextFieldValue) -> Unit,
     onToggleUrgent: () -> Unit,
     onSend: () -> Unit
 ) {
-    val hasText = value.isNotBlank()
+    val hasText = value.text.isNotBlank()
     val urgentScale by animateFloatAsState(
         targetValue = if (isUrgentMode) 1.08f else 1f,
         animationSpec = ExpressiveMotion.spatialBouncy(),
@@ -1266,8 +1606,6 @@ private fun FloatingChatComposer(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Surface(
@@ -1311,9 +1649,9 @@ private fun FloatingChatComposer(
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (value.isEmpty()) {
+                    if (value.text.isEmpty()) {
                         Text(
-                            text = "Message $containerName...",
+                            text = "Message $containerName... (try /)",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
                         )
@@ -1331,7 +1669,9 @@ private fun FloatingChatComposer(
                             imeAction = ImeAction.Send
                         ),
                         keyboardActions = KeyboardActions(onSend = { onSend() }),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
                     )
                 }
 
