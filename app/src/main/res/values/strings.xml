@@ -3,4 +3,8 @@
     <string name="app_name">Beacon</string>
     <string name="quick_tile_label">Quick Beacon</string>
     <string name="quick_capture_label">Beacon</string>
+    <string name="widget_capture_label">Beacon Quick Capture</string>
+    <string name="widget_capture_description">Quickly capture reminders, alarms, or Obsidian notes from your home screen.</string>
+    <string name="widget_reminders_label">Beacon Upcoming</string>
+    <string name="widget_reminders_description">See upcoming reminders and mark them done right from your home screen.</string>
 </resources>

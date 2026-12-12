@@ -11,6 +11,7 @@ import com.reminderapp.data.entity.MessageType
 import com.reminderapp.data.entity.ParseStatus
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.parser.OfflineFastParser
+import com.reminderapp.widget.BeaconWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +54,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         }
                         AlarmScheduler.cancelReminder(appContext, reminderId)
                         NotificationHelper.cancelNotification(appContext, reminderId)
+                        BeaconWidgetUpdater.refreshAll(appContext)
                     }
 
                     ACTION_SNOOZE -> {
@@ -69,6 +71,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         AlarmScheduler.scheduleReminder(appContext, snoozed)
                         NotificationHelper.cancelNotification(appContext, reminderId)
                         ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+                        BeaconWidgetUpdater.refreshAll(appContext)
                     }
 
                     ACTION_REPLY -> {
@@ -95,6 +98,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             AlarmScheduler.scheduleReminder(appContext, updated)
                             NotificationHelper.cancelNotification(appContext, reminderId)
                             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+                            BeaconWidgetUpdater.refreshAll(appContext)
 
                             val formattedDateTime = Instant.ofEpochMilli(updated.triggerAtMs)
                                 .atZone(ZoneId.systemDefault())

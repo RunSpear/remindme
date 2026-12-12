@@ -86,6 +86,36 @@
         <receiver
             android:name=".service.DailyCheckInReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".widget.BeaconCaptureWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_capture_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_capture_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeaconRemindersWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_reminders_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.reminderapp.widget.ACTION_WIDGET_ITEM_CLICK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_reminders_card_info" />
+        </receiver>
+
+        <service
+            android:name=".widget.BeaconRemindersRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
     </application>
 
 </manifest>

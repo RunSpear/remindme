@@ -13,6 +13,7 @@ import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderSource
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.engine.AlarmScheduler
+import com.reminderapp.widget.BeaconWidgetUpdater
 import java.time.ZoneId
 
 class PendingParseWorker(
@@ -162,6 +163,7 @@ class PendingParseWorker(
 
         if (anyMutated) {
             ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
+            BeaconWidgetUpdater.refreshAll(applicationContext)
         }
 
         return if (hadRetryable) Result.retry() else Result.success()
