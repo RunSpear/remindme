@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ReminderApp"
+rootProject.name = "Beacon"
 include(":app")

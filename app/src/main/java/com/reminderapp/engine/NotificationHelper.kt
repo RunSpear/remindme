@@ -40,19 +40,19 @@ object NotificationHelper {
 
         val standardChannel = NotificationChannel(
             CHANNEL_REMINDERS,
-            "Reminders",
+            "Beacon Reminders",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Scheduled reminder notifications"
+            description = "Scheduled Beacon reminder notifications"
             setShowBadge(true)
         }
 
         val urgentChannel = NotificationChannel(
             CHANNEL_URGENT,
-            "Urgent Reminders",
+            "Beacon Urgent",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Urgent reminders with follow-up pings"
+            description = "Urgent Beacon reminders with follow-up pings"
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 300L, 150L, 300L)
             setShowBadge(true)

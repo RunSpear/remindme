@@ -107,7 +107,7 @@ class DailyCheckInReceiver : BroadcastReceiver() {
 
         val notification = NotificationCompat.Builder(context, NotificationHelper.CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Daily Check-In")
+            .setContentTitle("Beacon · Daily Check-In")
             .setContentText("Anything to remember for tomorrow?")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
