@@ -1,10 +1,13 @@
 package com.reminderapp.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.reminderapp.data.AiEndpointConfig
 import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.SettingsStore
 import com.reminderapp.data.entity.ChatContainerEntity
 import com.reminderapp.data.entity.ChatMessageEntity
@@ -16,7 +19,6 @@ import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.data.entity.VipContactEntity
 import com.reminderapp.engine.AlarmScheduler
 import com.reminderapp.engine.NotificationHelper
-import com.reminderapp.parser.BreakdownResult
 import com.reminderapp.parser.BreakdownStep
 import com.reminderapp.parser.ConnectionTestResult
 import com.reminderapp.parser.IngestResult
@@ -40,7 +42,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -64,7 +65,12 @@ data class SettingsUiState(
     val dailyCheckInHour: Int = 21,
     val dailyCheckInMinute: Int = 0,
     val appThemeKey: String = SettingsStore.DEFAULT_APP_THEME_KEY,
-    val appearanceMode: String = SettingsStore.DEFAULT_APPEARANCE_MODE
+    val appearanceMode: String = SettingsStore.DEFAULT_APPEARANCE_MODE,
+    val obsidianTreeUri: String = "",
+    val obsidianVaultName: String = "",
+    val obsidianAutoSync: Boolean = true,
+    val obsidianAvailableFiles: List<String> = emptyList(),
+    val obsidianSelectedContextFiles: Set<String> = emptySet()
 )
 
 sealed class TestEndpointUiState {
@@ -156,14 +162,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentMonth = MutableStateFlow(YearMonth.now())
     val currentMonth: StateFlow<YearMonth> = _currentMonth.asStateFlow()
 
-    private val _breakingDownReminderId = MutableStateFlow<Long?>(null)
-    val breakingDownReminderId: StateFlow<Long?> = _breakingDownReminderId.asStateFlow()
-
     private val _pendingSendCount = MutableStateFlow(0)
     val isAiThinking: StateFlow<Boolean> =
-        combine(_pendingSendCount, _breakingDownReminderId) { pendingSends, breakingId ->
-            pendingSends > 0 || breakingId != null
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        _pendingSendCount
+            .map { it > 0 }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private val _settingsState = MutableStateFlow(
         SettingsUiState(
@@ -173,10 +176,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dailyCheckInHour = settingsStore.dailyCheckInHour,
             dailyCheckInMinute = settingsStore.dailyCheckInMinute,
             appThemeKey = settingsStore.appThemeKey,
-            appearanceMode = settingsStore.appearanceMode
+            appearanceMode = settingsStore.appearanceMode,
+            obsidianTreeUri = settingsStore.obsidianTreeUri,
+            obsidianVaultName = ObsidianVaultManager.resolveVaultDisplayName(
+                application,
+                settingsStore.obsidianTreeUri
+            ),
+            obsidianAutoSync = settingsStore.obsidianAutoSyncReminders,
+            obsidianSelectedContextFiles = settingsStore.obsidianContextFileNames
         )
     )
     val settingsState: StateFlow<SettingsUiState> = _settingsState.asStateFlow()
+
+    init {
+        refreshObsidianVaultState()
+    }
 
     private val _primaryTestState = MutableStateFlow<TestEndpointUiState>(TestEndpointUiState.Idle)
     val primaryTestState: StateFlow<TestEndpointUiState> = _primaryTestState.asStateFlow()
@@ -218,6 +232,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )) {
                     is IngestResult.Scheduled -> Unit
                     is IngestResult.Queued -> Unit
+                    is IngestResult.Handled -> Unit
                     is IngestResult.Failed -> _snackbarEvents.tryEmit(result.reason)
                 }
             } finally {
@@ -292,6 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedContainerId.value = fallback.id
                 settingsStore.lastContainerId = fallback.id
             }
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -311,6 +327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             reminderDao.deleteActiveByContainer(containerId)
             chatMessageDao.deleteByContainer(containerId)
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
             _snackbarEvents.tryEmit("Cleared chat and pending reminders")
         }
     }
@@ -331,6 +348,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 AlarmScheduler.scheduleReminder(appContext, updated)
             }
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -342,6 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (updated.status != ReminderStatus.DONE) {
                 AlarmScheduler.scheduleReminder(appContext, updated)
             }
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -351,6 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NotificationHelper.cancelNotification(appContext, reminderId)
             chatMessageDao.deleteByLinkedReminderId(reminderId)
             reminderDao.deleteById(reminderId)
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -374,50 +394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     linkedMessage.copy(text = ReminderPipeline.formatConfirmationText(updated))
                 )
             }
-        }
-    }
-
-    fun requestBreakdown(reminderId: Long) {
-        if (_breakingDownReminderId.value != null) return
-
-        viewModelScope.launch(Dispatchers.IO) {
-            val reminder = reminderDao.getById(reminderId) ?: return@launch
-            _breakingDownReminderId.value = reminderId
-            try {
-                val nowMs = System.currentTimeMillis()
-                val result = OpenAiCompatibleClient.breakDownTaskWithFailover(
-                    taskTitle = reminder.title,
-                    nowMs = nowMs,
-                    zoneId = ZoneId.systemDefault(),
-                    primary = settingsStore.primaryEndpoint,
-                    backup = settingsStore.backupEndpoint
-                )
-                when (result) {
-                    is BreakdownResult.Success -> {
-                        val payload = encodeBreakdownProposalJson(
-                            parentTitle = reminder.title,
-                            baseMs = nowMs,
-                            steps = result.steps
-                        )
-                        chatMessageDao.insert(
-                            ChatMessageEntity(
-                                text = payload,
-                                isFromUser = false,
-                                timestampMs = System.currentTimeMillis(),
-                                linkedReminderId = reminder.id,
-                                parseStatus = ParseStatus.PARSED,
-                                messageType = MessageType.BREAKDOWN_PROPOSAL,
-                                containerId = reminder.containerId
-                            )
-                        )
-                    }
-                    is BreakdownResult.Error -> {
-                        _snackbarEvents.tryEmit(result.message)
-                    }
-                }
-            } finally {
-                _breakingDownReminderId.value = null
-            }
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -434,13 +411,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val nowMs = System.currentTimeMillis()
             selectedSteps.forEach { step ->
-                val triggerAtMs = nowMs + step.offsetMinutes * 60_000L
+                val triggerAtMs = step.triggerAtMs ?: (nowMs + step.offsetMinutes * 60_000L)
                 val entity = ReminderEntity(
                     title = step.title,
                     triggerAtMs = triggerAtMs,
                     createdAtMs = nowMs,
                     status = ReminderStatus.PENDING,
-                    isUrgentNag = false,
+                    isUrgentNag = step.isUrgent,
                     rolloverCount = 0,
                     source = ReminderSource.BREAKDOWN,
                     containerId = targetContainerId
@@ -451,13 +428,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (json != null) {
                 json.put("added", true)
-                val selectedTitles = selectedSteps.map { it.title to it.offsetMinutes }.toSet()
+                val selectedKeys = selectedSteps.map { it.title to (it.triggerAtMs ?: it.offsetMinutes.toLong()) }.toSet()
                 val stepsArray = json.optJSONArray("steps")
                 if (stepsArray != null) {
                     for (i in 0 until stepsArray.length()) {
                         val stepObj = stepsArray.optJSONObject(i) ?: continue
-                        val key = stepObj.optString("title") to stepObj.optInt("offsetMinutes")
-                        stepObj.put("selected", key in selectedTitles)
+                        val stepKey = if (stepObj.has("triggerAtMs")) {
+                            stepObj.optString("title") to stepObj.optLong("triggerAtMs")
+                        } else {
+                            stepObj.optString("title") to stepObj.optInt("offsetMinutes").toLong()
+                        }
+                        stepObj.put("selected", stepKey in selectedKeys)
                     }
                 }
                 chatMessageDao.update(proposalMsg.copy(text = json.toString()))
@@ -465,11 +446,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val parentTitle = json?.optString("parentTitle").orEmpty()
             val count = selectedSteps.size
-            val noun = if (count == 1) "micro-task" else "micro-tasks"
+            val noun = if (count == 1) "task" else "tasks"
             val summary = if (parentTitle.isNotBlank()) {
-                "Scheduled $count $noun for \"$parentTitle\"."
+                "Added $count $noun for \"$parentTitle\"."
             } else {
-                "Scheduled $count $noun."
+                "Added $count $noun to your schedule."
             }
             chatMessageDao.insert(
                 ChatMessageEntity(
@@ -478,11 +459,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timestampMs = System.currentTimeMillis(),
                     linkedReminderId = null,
                     parseStatus = ParseStatus.PARSED,
-                    messageType = MessageType.BOT_CONFIRMATION,
+                    messageType = MessageType.BOT_CHAT,
                     containerId = targetContainerId
                 )
             )
             _snackbarEvents.tryEmit(summary)
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
         }
     }
 
@@ -634,28 +616,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _settingsState.value = _settingsState.value.copy(appearanceMode = resolved)
     }
 
-    private fun encodeBreakdownProposalJson(
-        parentTitle: String,
-        baseMs: Long,
-        steps: List<BreakdownStep>
-    ): String {
-        val stepsArray = JSONArray()
-        steps.forEach { step ->
-            stepsArray.put(
-                JSONObject().apply {
-                    put("title", step.title)
-                    put("offsetMinutes", step.offsetMinutes)
-                    put("durationMinutes", step.durationMinutes)
-                    put("selected", true)
+    fun refreshObsidianVaultState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uriStr = settingsStore.obsidianTreeUri
+            if (uriStr.isBlank()) {
+                _settingsState.update {
+                    it.copy(
+                        obsidianTreeUri = "",
+                        obsidianVaultName = "",
+                        obsidianAvailableFiles = emptyList(),
+                        obsidianSelectedContextFiles = emptySet()
+                    )
                 }
+                return@launch
+            }
+            val name = ObsidianVaultManager.resolveVaultDisplayName(appContext, uriStr)
+            val files = ObsidianVaultManager.listVaultMarkdownFiles(appContext)
+            val validSelected = settingsStore.obsidianContextFileNames
+                .filter { it in files }
+                .take(ObsidianVaultManager.MAX_CONTEXT_FILES)
+                .toSet()
+            if (validSelected != settingsStore.obsidianContextFileNames) {
+                settingsStore.obsidianContextFileNames = validSelected
+            }
+            _settingsState.update {
+                it.copy(
+                    obsidianTreeUri = uriStr,
+                    obsidianVaultName = name,
+                    obsidianAutoSync = settingsStore.obsidianAutoSyncReminders,
+                    obsidianAvailableFiles = files,
+                    obsidianSelectedContextFiles = validSelected
+                )
+            }
+        }
+    }
+
+    fun connectObsidianVault(treeUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }
+            val uriStr = treeUri.toString()
+            settingsStore.obsidianTreeUri = uriStr
+            settingsStore.obsidianContextFileNames = emptySet()
+            val vaultName = ObsidianVaultManager.resolveVaultDisplayName(appContext, uriStr)
+            val files = ObsidianVaultManager.listVaultMarkdownFiles(appContext)
+            _settingsState.update {
+                it.copy(
+                    obsidianTreeUri = uriStr,
+                    obsidianVaultName = vaultName,
+                    obsidianAvailableFiles = files,
+                    obsidianSelectedContextFiles = emptySet()
+                )
+            }
+            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            _snackbarEvents.tryEmit("Connected Obsidian vault: $vaultName")
+        }
+    }
+
+    fun disconnectObsidianVault() {
+        val prev = settingsStore.obsidianTreeUri
+        if (prev.isNotBlank()) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                appContext.contentResolver.releasePersistableUriPermission(Uri.parse(prev), flags)
+            }
+        }
+        settingsStore.obsidianTreeUri = ""
+        settingsStore.obsidianContextFileNames = emptySet()
+        _settingsState.update {
+            it.copy(
+                obsidianTreeUri = "",
+                obsidianVaultName = "",
+                obsidianAvailableFiles = emptyList(),
+                obsidianSelectedContextFiles = emptySet()
             )
         }
-        return JSONObject().apply {
-            put("parentTitle", parentTitle)
-            put("baseMs", baseMs)
-            put("added", false)
-            put("steps", stepsArray)
-        }.toString()
+        _snackbarEvents.tryEmit("Disconnected Obsidian vault")
+    }
+
+    fun setObsidianAutoSync(enabled: Boolean) {
+        settingsStore.obsidianAutoSyncReminders = enabled
+        _settingsState.update { it.copy(obsidianAutoSync = enabled) }
+        if (enabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            }
+        }
+    }
+
+    fun toggleObsidianContextFile(fileName: String) {
+        val current = _settingsState.value.obsidianSelectedContextFiles.toMutableSet()
+        if (fileName in current) {
+            current.remove(fileName)
+        } else {
+            if (current.size >= ObsidianVaultManager.MAX_CONTEXT_FILES) {
+                _snackbarEvents.tryEmit("Select up to ${ObsidianVaultManager.MAX_CONTEXT_FILES} AI context files")
+                return
+            }
+            current.add(fileName)
+        }
+        settingsStore.obsidianContextFileNames = current
+        _settingsState.update { it.copy(obsidianSelectedContextFiles = current) }
     }
 
     companion object {

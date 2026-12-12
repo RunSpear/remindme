@@ -10,7 +10,10 @@ enum class MessageType {
     USER_INPUT,
     BOT_CONFIRMATION,
     BOT_QUEUED,
-    BREAKDOWN_PROPOSAL
+    BREAKDOWN_PROPOSAL,
+    BOT_CHAT,
+    BOT_LIST,
+    BOT_ALARM
 }
 
 enum class ReminderStatus {

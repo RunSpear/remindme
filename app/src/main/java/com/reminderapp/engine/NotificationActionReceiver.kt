@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.entity.ChatMessageEntity
 import com.reminderapp.data.entity.MessageType
 import com.reminderapp.data.entity.ParseStatus
@@ -48,6 +49,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     ACTION_DONE -> {
                         if (reminder != null && reminder.status != ReminderStatus.DONE) {
                             reminderDao.update(reminder.copy(status = ReminderStatus.DONE))
+                            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
                         }
                         AlarmScheduler.cancelReminder(appContext, reminderId)
                         NotificationHelper.cancelNotification(appContext, reminderId)
@@ -66,6 +68,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         reminderDao.update(snoozed)
                         AlarmScheduler.scheduleReminder(appContext, snoozed)
                         NotificationHelper.cancelNotification(appContext, reminderId)
+                        ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
                     }
 
                     ACTION_REPLY -> {
@@ -91,6 +94,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             reminderDao.update(updated)
                             AlarmScheduler.scheduleReminder(appContext, updated)
                             NotificationHelper.cancelNotification(appContext, reminderId)
+                            ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
 
                             val formattedDateTime = Instant.ofEpochMilli(updated.triggerAtMs)
                                 .atZone(ZoneId.systemDefault())

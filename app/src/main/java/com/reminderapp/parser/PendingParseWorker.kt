@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.SettingsStore
 import com.reminderapp.data.entity.ChatMessageEntity
 import com.reminderapp.data.entity.MessageType
@@ -48,6 +49,7 @@ class PendingParseWorker(
         val claimedBotIds = mutableSetOf<Long>()
 
         var hadRetryable = false
+        var anyMutated = false
 
         for ((index, userMsg) in userMessages.withIndex()) {
             val nextUserMsg = userMessages.getOrNull(index + 1)
@@ -80,6 +82,7 @@ class PendingParseWorker(
                     val reminderId = reminderDao.insert(entity)
                     val savedReminder = entity.copy(id = reminderId)
                     AlarmScheduler.scheduleReminder(applicationContext, savedReminder)
+                    anyMutated = true
 
                     chatMessageDao.update(
                         userMsg.copy(
@@ -147,6 +150,10 @@ class PendingParseWorker(
                     }
                 }
             }
+        }
+
+        if (anyMutated) {
+            ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
         }
 
         return if (hadRetryable) Result.retry() else Result.success()

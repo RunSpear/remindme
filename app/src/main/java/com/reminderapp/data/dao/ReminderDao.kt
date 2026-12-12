@@ -14,6 +14,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY triggerAtMs ASC")
     fun observeAll(): Flow<List<ReminderEntity>>
 
+    @Query("SELECT * FROM reminders ORDER BY triggerAtMs ASC")
+    suspend fun getAllSnapshot(): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE containerId = :containerId ORDER BY triggerAtMs ASC")
     fun observeByContainer(containerId: Long): Flow<List<ReminderEntity>>
 
@@ -22,6 +25,12 @@ interface ReminderDao {
 
     @Query("SELECT * FROM reminders WHERE status = :status ORDER BY triggerAtMs ASC")
     suspend fun getByStatus(status: ReminderStatus): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE status != :doneStatus ORDER BY triggerAtMs ASC LIMIT :limit")
+    suspend fun getUpcomingActive(
+        limit: Int = 20,
+        doneStatus: ReminderStatus = ReminderStatus.DONE
+    ): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE containerId = :containerId AND status != :doneStatus")
     suspend fun getActiveByContainer(

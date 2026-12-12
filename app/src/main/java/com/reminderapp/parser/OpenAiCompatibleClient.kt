@@ -1,6 +1,7 @@
 package com.reminderapp.parser
 
 import com.reminderapp.data.AiEndpointConfig
+import com.reminderapp.data.entity.ReminderEntity
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -15,13 +16,84 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.TextStyle
+import java.util.Calendar
 import java.util.Locale
 
 data class BreakdownStep(
     val title: String,
     val offsetMinutes: Int,
-    val durationMinutes: Int
+    val durationMinutes: Int,
+    val triggerAtMs: Long? = null,
+    val isUrgent: Boolean = false
 )
+
+data class AgentChatTurn(
+    val isFromUser: Boolean,
+    val text: String
+)
+
+data class AgentReminderSpec(
+    val title: String,
+    val triggerAtMs: Long,
+    val isUrgent: Boolean = false
+)
+
+data class AgentAlarmSpec(
+    val hour: Int,
+    val minute: Int,
+    val label: String,
+    val daysOfWeek: List<Int> = emptyList()
+)
+
+enum class AgentModeHint {
+    AUTO,
+    FORCE_PLAN,
+    PREFER_ALARM,
+    FORCE_URGENT
+}
+
+sealed class AgentAction {
+    data class CreateReminder(
+        val reply: String,
+        val reminders: List<AgentReminderSpec>
+    ) : AgentAction()
+
+    data class ProposePlan(
+        val reply: String,
+        val proposals: List<AgentReminderSpec>
+    ) : AgentAction()
+
+    data class SetAlarm(
+        val reply: String,
+        val alarm: AgentAlarmSpec
+    ) : AgentAction()
+
+    data class EditReminder(
+        val reply: String,
+        val reminderId: Long,
+        val title: String? = null,
+        val triggerAtMs: Long? = null,
+        val isUrgent: Boolean? = null
+    ) : AgentAction()
+
+    data class DeleteReminder(
+        val reply: String,
+        val reminderId: Long
+    ) : AgentAction()
+
+    data class SaveNote(
+        val reply: String,
+        val noteText: String
+    ) : AgentAction()
+
+    data class Chat(val reply: String) : AgentAction()
+}
+
+sealed class AgentRunResult {
+    data class Success(val action: AgentAction, val usedBackup: Boolean = false) : AgentRunResult()
+    data class RetryableFailure(val reason: String) : AgentRunResult()
+    data class PermanentFailure(val reason: String) : AgentRunResult()
+}
 
 sealed class AiParseResult {
     data class Success(val parsed: ParsedReminder, val usedBackup: Boolean = false) : AiParseResult()
@@ -45,6 +117,324 @@ object OpenAiCompatibleClient {
     private const val READ_TIMEOUT_MS = 20_000
     private const val TEMPERATURE = 0.2
     private const val MAX_ERROR_MESSAGE_LENGTH = 200
+    private const val MAX_OBSIDIAN_CONTEXT_CHARS = 3_000
+    private const val MAX_MEMORY_TURNS = 6
+    private const val MAX_MEMORY_TURN_CHARS = 220
+
+    fun runAgentWithFailover(
+        userText: String,
+        createdAtMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        recentMessages: List<AgentChatTurn> = emptyList(),
+        activeRemindersSnapshot: List<ReminderEntity> = emptyList(),
+        containerNamesById: Map<Long, String> = emptyMap(),
+        obsidianContext: String? = null,
+        modeHint: AgentModeHint = AgentModeHint.AUTO,
+        primary: AiEndpointConfig,
+        backup: AiEndpointConfig? = null
+    ): AgentRunResult {
+        val trimmedText = userText.trim()
+        if (trimmedText.isEmpty()) {
+            return AgentRunResult.PermanentFailure("Message is empty.")
+        }
+
+        val endpoints = configuredEndpoints(primary, backup)
+        if (endpoints.isEmpty()) {
+            return AgentRunResult.RetryableFailure("No AI endpoint is configured.")
+        }
+
+        val createdAtIso = ZonedDateTime.ofInstant(Instant.ofEpochMilli(createdAtMs), zoneId)
+            .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        val calendarLookup = buildSevenDayCalendarLookup(createdAtMs, zoneId)
+        val remindersBlock = buildActiveRemindersSnapshot(
+            reminders = activeRemindersSnapshot,
+            containerNamesById = containerNamesById,
+            zoneId = zoneId
+        )
+        val memoryBlock = buildRecentMemoryBlock(recentMessages)
+        val safeVaultContext = obsidianContext?.trim()?.take(MAX_OBSIDIAN_CONTEXT_CHARS).orEmpty()
+
+        val modeDirective = when (modeHint) {
+            AgentModeHint.AUTO ->
+                "Choose the most helpful action for the user's message. Only use propose_plan if the user asks to plan/break down a big goal."
+            AgentModeHint.FORCE_PLAN ->
+                "MODE OVERRIDE: The user explicitly requested /plan. You MUST return action=\"propose_plan\" with 3 to 5 concrete, realistic scheduled proposals."
+            AgentModeHint.PREFER_ALARM ->
+                "MODE OVERRIDE: The user explicitly requested /alarm. Prefer action=\"set_alarm\" (within 24h or recurring), unless they asked for a specific date >24h away (use create_reminder with isUrgent=true)."
+            AgentModeHint.FORCE_URGENT ->
+                "MODE OVERRIDE: The user explicitly requested /nag. Any created reminder MUST have isUrgent=true."
+        }
+
+        val systemPrompt = buildString {
+            appendLine("You are RemindMe, a warm, concise, helpful personal scheduling friend.")
+            appendLine("created_at: $createdAtIso")
+            appendLine("timezone: ${zoneId.id}")
+            appendLine()
+            appendLine("## 7-Day Calendar")
+            appendLine(calendarLookup)
+            appendLine()
+            appendLine("## Active Reminders")
+            appendLine(remindersBlock)
+            if (memoryBlock.isNotBlank()) {
+                appendLine()
+                appendLine("## Recent Chat Memory")
+                appendLine(memoryBlock)
+            }
+            if (safeVaultContext.isNotBlank()) {
+                appendLine()
+                appendLine("## User Vault Context")
+                appendLine(safeVaultContext)
+            }
+            appendLine()
+            appendLine("## Instructions")
+            appendLine(modeDirective)
+            appendLine("Return ONLY a single strict JSON object with \"action\", \"reply\" (warm friend-like text), and payload for one of:")
+            appendLine("""1. {"action":"create_reminder","reply":"...","reminders":[{"title":"...","triggerAtIso":"ISO-8601 with offset","isUrgent":false}]}""")
+            appendLine("""2. {"action":"propose_plan","reply":"...","proposals":[{"title":"...","triggerAtIso":"ISO-8601 with offset","isUrgent":false}]}""")
+            appendLine("""3. {"action":"set_alarm","reply":"...","alarm":{"hour":6,"minute":30,"label":"Wake up","daysOfWeek":[]}}""")
+            appendLine("""4. {"action":"edit_reminder","reply":"...","reminderId":12,"title":"...","triggerAtIso":"ISO-8601 with offset","isUrgent":false}""")
+            appendLine("""5. {"action":"delete_reminder","reply":"...","reminderId":12}""")
+            appendLine("""6. {"action":"save_note","reply":"...","noteText":"..."}""")
+            appendLine("""7. {"action":"chat","reply":"..."}""")
+            appendLine("Rules:")
+            appendLine("- If a request is ambiguous or contradictory (e.g. 'dinner tomorrow morning'), use action=\"chat\" to ask a brief friendly clarification.")
+            appendLine("- Answer schedule questions using ## Active Reminders with action=\"chat\".")
+            appendLine("- For edit_reminder/delete_reminder, match the exact numeric id from ## Active Reminders.")
+            appendLine("- For set_alarm, hour is 0-23, minute is 0-59, optional daysOfWeek uses Calendar ints (1=Sun..7=Sat).")
+            appendLine("- Preserve timezone offset in all triggerAtIso values.")
+        }
+
+        return when (
+            val outcome = executeWithEndpointFailover(
+                endpoints = endpoints,
+                systemPrompt = systemPrompt,
+                userPrompt = trimmedText,
+                parser = { content -> parseAgentActionJson(content, zoneId, createdAtMs) }
+            )
+        ) {
+            is FailoverOutcome.Succeeded ->
+                AgentRunResult.Success(outcome.value, usedBackup = outcome.usedBackup)
+
+            is FailoverOutcome.AllFailed -> {
+                if (outcome.anyRetryable) {
+                    AgentRunResult.RetryableFailure(outcome.summaryReason)
+                } else {
+                    AgentRunResult.PermanentFailure(outcome.summaryReason)
+                }
+            }
+        }
+    }
+
+    fun buildActiveRemindersSnapshot(
+        reminders: List<ReminderEntity>,
+        containerNamesById: Map<Long, String>,
+        zoneId: ZoneId
+    ): String {
+        if (reminders.isEmpty()) return "(none)"
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mmXXX")
+        return reminders.take(20).joinToString("\n") { r ->
+            val iso = Instant.ofEpochMilli(r.triggerAtMs).atZone(zoneId).format(fmt)
+            val space = containerNamesById[r.containerId]?.ifBlank { "Main" } ?: "Main"
+            "[id=${r.id}] ${r.title} | $iso | space=$space | urgent=${r.isUrgentNag}"
+        }
+    }
+
+    private fun buildRecentMemoryBlock(turns: List<AgentChatTurn>): String {
+        if (turns.isEmpty()) return ""
+        return turns.takeLast(MAX_MEMORY_TURNS).joinToString("\n") { turn ->
+            val role = if (turn.isFromUser) "User" else "Bot"
+            val snippet = turn.text.normalizeWhitespace().take(MAX_MEMORY_TURN_CHARS)
+            "$role: $snippet"
+        }
+    }
+
+    fun parseAgentActionJson(
+        jsonText: String,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        fallbackBaseMs: Long = System.currentTimeMillis()
+    ): AgentAction? {
+        val cleaned = stripMarkdownFences(jsonText)
+        if (cleaned.isEmpty()) return null
+
+        return try {
+            val obj = JSONObject(cleaned)
+            val rawAction = obj.optString("action", "").trim().lowercase(Locale.ROOT)
+            if (rawAction.isEmpty()) return null
+            val reply = obj.optString("reply", "").trim()
+
+            when (rawAction) {
+                "create_reminder" -> {
+                    val parsedList = parseAgentReminderList(
+                        array = obj.optJSONArray("reminders"),
+                        fallbackObj = obj,
+                        zoneId = zoneId,
+                        fallbackBaseMs = fallbackBaseMs
+                    ) ?: return null
+                    val finalReply = reply.ifEmpty {
+                        "Got it — scheduled ${parsedList.first().title}."
+                    }
+                    AgentAction.CreateReminder(reply = finalReply, reminders = parsedList)
+                }
+
+                "propose_plan" -> {
+                    val array = obj.optJSONArray("proposals") ?: obj.optJSONArray("steps")
+                    val parsedList = parseAgentReminderList(
+                        array = array,
+                        fallbackObj = null,
+                        zoneId = zoneId,
+                        fallbackBaseMs = fallbackBaseMs
+                    ) ?: return null
+                    val finalReply = reply.ifEmpty {
+                        "Here's a quick plan — pick the steps you want to add:"
+                    }
+                    AgentAction.ProposePlan(reply = finalReply, proposals = parsedList)
+                }
+
+                "set_alarm" -> {
+                    val alarmObj = obj.optJSONObject("alarm") ?: obj
+                    if (!alarmObj.has("hour") || alarmObj.isNull("hour")) return null
+                    val hour = alarmObj.optInt("hour", -1)
+                    val minute = alarmObj.optInt("minute", 0)
+                    if (hour !in 0..23 || minute !in 0..59) return null
+                    val label = alarmObj.optString("label", "").trim().ifEmpty { "Alarm" }
+                    val days = parseDaysOfWeekArray(alarmObj.optJSONArray("daysOfWeek"))
+                    val finalReply = reply.ifEmpty {
+                        "Setting an alarm for ${String.format(Locale.US, "%02d:%02d", hour, minute)} ($label)."
+                    }
+                    AgentAction.SetAlarm(
+                        reply = finalReply,
+                        alarm = AgentAlarmSpec(
+                            hour = hour,
+                            minute = minute,
+                            label = label,
+                            daysOfWeek = days
+                        )
+                    )
+                }
+
+                "edit_reminder" -> {
+                    val reminderId = obj.optLong("reminderId", -1L)
+                    if (reminderId <= 0L) return null
+                    val title = if (obj.has("title") && !obj.isNull("title")) {
+                        obj.optString("title", "").trim().takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    }
+                    val iso = if (obj.has("triggerAtIso") && !obj.isNull("triggerAtIso")) {
+                        obj.optString("triggerAtIso", "").trim()
+                    } else {
+                        ""
+                    }
+                    val triggerAtMs = if (iso.isNotEmpty()) parseIsoToEpochMillis(iso, zoneId) else null
+                    val isUrgent = if (obj.has("isUrgent") && !obj.isNull("isUrgent")) {
+                        obj.optBoolean("isUrgent")
+                    } else {
+                        null
+                    }
+                    if (title == null && triggerAtMs == null && isUrgent == null) return null
+                    AgentAction.EditReminder(
+                        reply = reply.ifEmpty { "Updated that reminder for you." },
+                        reminderId = reminderId,
+                        title = title,
+                        triggerAtMs = triggerAtMs,
+                        isUrgent = isUrgent
+                    )
+                }
+
+                "delete_reminder" -> {
+                    val reminderId = obj.optLong("reminderId", -1L)
+                    if (reminderId <= 0L) return null
+                    AgentAction.DeleteReminder(
+                        reply = reply.ifEmpty { "Removed that reminder." },
+                        reminderId = reminderId
+                    )
+                }
+
+                "save_note" -> {
+                    val noteText = obj.optString("noteText", "").trim()
+                    if (noteText.isEmpty()) return null
+                    AgentAction.SaveNote(
+                        reply = reply.ifEmpty { "Saved that to Inbox.md." },
+                        noteText = noteText
+                    )
+                }
+
+                "chat", "ask_clarification" -> {
+                    if (reply.isEmpty()) return null
+                    AgentAction.Chat(reply = reply)
+                }
+
+                else -> null
+            }
+        } catch (_: JSONException) {
+            null
+        }
+    }
+
+    private fun parseAgentReminderList(
+        array: JSONArray?,
+        fallbackObj: JSONObject?,
+        zoneId: ZoneId,
+        fallbackBaseMs: Long
+    ): List<AgentReminderSpec>? {
+        val result = mutableListOf<AgentReminderSpec>()
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val title = item.optString("title", "").trim()
+                if (title.isEmpty()) continue
+                val iso = item.optString("triggerAtIso", "").trim()
+                val rawTriggerAtMs: Long? = if (iso.isNotEmpty()) {
+                    parseIsoToEpochMillis(iso, zoneId)
+                } else if (item.has("offsetMinutes") && !item.isNull("offsetMinutes")) {
+                    fallbackBaseMs + item.optInt("offsetMinutes", (i + 1) * 30).coerceAtLeast(1) * 60_000L
+                } else {
+                    null
+                }
+                val triggerAtMs = rawTriggerAtMs ?: continue
+                val isUrgent = item.optBoolean("isUrgent", false)
+                result.add(AgentReminderSpec(title = title, triggerAtMs = triggerAtMs, isUrgent = isUrgent))
+            }
+        } else if (fallbackObj != null) {
+            val title = fallbackObj.optString("title", "").trim()
+            val iso = fallbackObj.optString("triggerAtIso", "").trim()
+            val triggerAtMs = if (iso.isNotEmpty()) parseIsoToEpochMillis(iso, zoneId) else null
+            if (title.isNotEmpty() && triggerAtMs != null) {
+                result.add(
+                    AgentReminderSpec(
+                        title = title,
+                        triggerAtMs = triggerAtMs,
+                        isUrgent = fallbackObj.optBoolean("isUrgent", false)
+                    )
+                )
+            }
+        }
+        return result.ifEmpty { null }
+    }
+
+    private fun parseDaysOfWeekArray(array: JSONArray?): List<Int> {
+        if (array == null) return emptyList()
+        val days = mutableListOf<Int>()
+        for (i in 0 until array.length()) {
+            val raw = array.opt(i) ?: continue
+            val dayInt = when (raw) {
+                is Number -> raw.toInt().takeIf { it in Calendar.SUNDAY..Calendar.SATURDAY }
+                is String -> when (raw.trim().lowercase(Locale.ROOT)) {
+                    "sun", "sunday" -> Calendar.SUNDAY
+                    "mon", "monday" -> Calendar.MONDAY
+                    "tue", "tues", "tuesday" -> Calendar.TUESDAY
+                    "wed", "wednesday" -> Calendar.WEDNESDAY
+                    "thu", "thur", "thurs", "thursday" -> Calendar.THURSDAY
+                    "fri", "friday" -> Calendar.FRIDAY
+                    "sat", "saturday" -> Calendar.SATURDAY
+                    else -> raw.trim().toIntOrNull()?.takeIf { it in Calendar.SUNDAY..Calendar.SATURDAY }
+                }
+                else -> null
+            }
+            if (dayInt != null) days.add(dayInt)
+        }
+        return days.distinct()
+    }
 
     fun parseNaturalLanguageWithFailover(
         text: String,

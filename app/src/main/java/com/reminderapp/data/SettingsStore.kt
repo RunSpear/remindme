@@ -75,6 +75,24 @@ class SettingsStore(context: Context) {
             prefs.edit().putLong(KEY_LAST_CONTAINER_ID, value).apply()
         }
 
+    var obsidianTreeUri: String
+        get() = prefs.getString(KEY_OBSIDIAN_TREE_URI, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_OBSIDIAN_TREE_URI, value).apply()
+        }
+
+    var obsidianAutoSyncReminders: Boolean
+        get() = prefs.getBoolean(KEY_OBSIDIAN_AUTO_SYNC, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_OBSIDIAN_AUTO_SYNC, value).apply()
+        }
+
+    var obsidianContextFileNames: Set<String>
+        get() = prefs.getStringSet(KEY_OBSIDIAN_CONTEXT_FILES, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_OBSIDIAN_CONTEXT_FILES, value.toSet()).apply()
+        }
+
     companion object {
         const val DEFAULT_PRIMARY_BASE_URL = "https://api.groq.com/openai/v1"
         const val DEFAULT_PRIMARY_MODEL = "qwen/qwen3.8-27b"
@@ -94,6 +112,9 @@ class SettingsStore(context: Context) {
         private const val KEY_APP_THEME_KEY = "app_theme_key"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
         private const val KEY_LAST_CONTAINER_ID = "last_container_id"
+        private const val KEY_OBSIDIAN_TREE_URI = "obsidian_tree_uri"
+        private const val KEY_OBSIDIAN_AUTO_SYNC = "obsidian_auto_sync"
+        private const val KEY_OBSIDIAN_CONTEXT_FILES = "obsidian_context_files"
 
         private const val DEFAULT_DAILY_CHECKIN_ENABLED = true
         private const val DEFAULT_DAILY_CHECKIN_HOUR = 21

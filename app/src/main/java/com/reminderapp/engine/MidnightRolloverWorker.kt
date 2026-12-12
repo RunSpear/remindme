@@ -7,6 +7,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.reminderapp.data.AppDatabase
+import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
 import java.time.Duration
@@ -74,12 +75,17 @@ class MidnightRolloverWorker(
 
         val activeReminders =
             dao.getByStatus(ReminderStatus.PENDING) + dao.getByStatus(ReminderStatus.SNOOZED)
+        var anyRolled = false
         for (reminder in activeReminders) {
             val rolledOver = computeRolledOverReminder(reminder, today, zoneId)
             if (rolledOver != null) {
                 dao.update(rolledOver)
                 AlarmScheduler.scheduleReminder(applicationContext, rolledOver)
+                anyRolled = true
             }
+        }
+        if (anyRolled) {
+            ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
         }
 
         MidnightRolloverScheduler.scheduleNextMidnight(applicationContext)
