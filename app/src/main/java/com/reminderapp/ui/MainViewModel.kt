@@ -470,7 +470,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     linkedReminderId = null,
                     parseStatus = ParseStatus.PARSED,
                     messageType = MessageType.BOT_CHAT,
-                    containerId = targetContainerId
+                    containerId = targetContainerId,
+                    sourceLabel = "Local"
                 )
             )
             _snackbarEvents.tryEmit(summary)

@@ -69,6 +69,10 @@ class PendingParseWorker(
             ) {
                 is AiParseResult.Success -> {
                     val parsed = result.parsed
+                    val aiSource = OpenAiCompatibleClient.formatAiSourceLabel(
+                        isBackup = result.usedBackup,
+                        modelName = result.modelName
+                    )
                     val entity = ReminderEntity(
                         title = parsed.title,
                         triggerAtMs = parsed.triggerAtMs,
@@ -99,7 +103,8 @@ class PendingParseWorker(
                                 linkedReminderId = reminderId,
                                 parseStatus = ParseStatus.PARSED,
                                 messageType = MessageType.BOT_CONFIRMATION,
-                                containerId = userMsg.containerId
+                                containerId = userMsg.containerId,
+                                sourceLabel = aiSource
                             )
                         )
                     } else {
@@ -111,7 +116,8 @@ class PendingParseWorker(
                                 linkedReminderId = reminderId,
                                 parseStatus = ParseStatus.PARSED,
                                 messageType = MessageType.BOT_CONFIRMATION,
-                                containerId = userMsg.containerId
+                                containerId = userMsg.containerId,
+                                sourceLabel = aiSource
                             )
                         )
                     }
@@ -132,7 +138,8 @@ class PendingParseWorker(
                             matchingBot.copy(
                                 text = failText,
                                 parseStatus = ParseStatus.FAILED,
-                                containerId = userMsg.containerId
+                                containerId = userMsg.containerId,
+                                sourceLabel = "Local"
                             )
                         )
                     } else {
@@ -144,7 +151,8 @@ class PendingParseWorker(
                                 linkedReminderId = null,
                                 parseStatus = ParseStatus.FAILED,
                                 messageType = MessageType.BOT_QUEUED,
-                                containerId = userMsg.containerId
+                                containerId = userMsg.containerId,
+                                sourceLabel = "Local"
                             )
                         )
                     }

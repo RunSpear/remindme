@@ -106,7 +106,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                     timestampMs = System.currentTimeMillis(),
                                     linkedReminderId = updated.id,
                                     parseStatus = ParseStatus.PARSED,
-                                    messageType = MessageType.BOT_CONFIRMATION
+                                    messageType = MessageType.BOT_CONFIRMATION,
+                                    sourceLabel = "Local · Regex"
                                 )
                             )
                         } else {

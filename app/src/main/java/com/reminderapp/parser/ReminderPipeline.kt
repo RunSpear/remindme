@@ -46,6 +46,12 @@ object ReminderPipeline {
 
     private const val PENDING_PARSE_WORK_NAME = "pending_parse_queue"
     private const val QUEUED_BOT_TEXT = "Queued — will schedule once online."
+    private const val SOURCE_LOCAL = "Local"
+    private const val SOURCE_LOCAL_REGEX = "Local · Regex"
+    private const val SOURCE_LOCAL_ALARM = "Local · Alarm"
+    private const val SOURCE_LOCAL_OBSIDIAN = "Local · Obsidian"
+    private const val SOURCE_LOCAL_DB = "Local · DB"
+    private const val SOURCE_LOCAL_QUEUED = "Local · Queued"
 
     private val TIME_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
@@ -125,7 +131,8 @@ object ReminderPipeline {
                         linkedReminderId = null,
                         parseStatus = ParseStatus.PARSED,
                         messageType = MessageType.BOT_LIST,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = SOURCE_LOCAL_DB
                     )
                 )
                 return@withContext IngestResult.Handled("Listed ${upcoming.size} upcoming reminders")
@@ -148,7 +155,8 @@ object ReminderPipeline {
                     timestampMs = createdAtMs + 1L,
                     noteText = command.body,
                     zoneId = zoneId,
-                    customReply = null
+                    customReply = null,
+                    sourceLabel = SOURCE_LOCAL_OBSIDIAN
                 )
             }
 
@@ -172,7 +180,8 @@ object ReminderPipeline {
                         source = source,
                         createdAtMs = createdAtMs,
                         zoneId = zoneId,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = SOURCE_LOCAL_REGEX
                     )
                     return@withContext IngestResult.Scheduled(saved)
                 }
@@ -346,7 +355,8 @@ object ReminderPipeline {
                             source = source,
                             createdAtMs = createdAtMs,
                             zoneId = zoneId,
-                            containerId = containerId
+                            containerId = containerId,
+                            sourceLabel = SOURCE_LOCAL_REGEX
                         )
                         return@withContext IngestResult.Scheduled(saved)
                     }
@@ -367,7 +377,8 @@ object ReminderPipeline {
                         linkedReminderId = null,
                         parseStatus = ParseStatus.PENDING_PARSE,
                         messageType = MessageType.BOT_QUEUED,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = SOURCE_LOCAL_QUEUED
                     )
                 )
                 enqueuePendingParseWork(appContext)
@@ -412,6 +423,10 @@ object ReminderPipeline {
             )
         ) {
             is AgentRunResult.Success -> {
+                val aiSourceLabel = OpenAiCompatibleClient.formatAiSourceLabel(
+                    isBackup = agentResult.usedBackup,
+                    modelName = agentResult.modelName
+                )
                 applyAgentAction(
                     appContext = appContext,
                     reminderDao = reminderDao,
@@ -421,7 +436,8 @@ object ReminderPipeline {
                     source = source,
                     createdAtMs = createdAtMs,
                     zoneId = zoneId,
-                    containerId = containerId
+                    containerId = containerId,
+                    sourceLabel = aiSourceLabel
                 )
             }
 
@@ -437,7 +453,8 @@ object ReminderPipeline {
                         linkedReminderId = null,
                         parseStatus = ParseStatus.FAILED,
                         messageType = MessageType.BOT_QUEUED,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = SOURCE_LOCAL
                     )
                 )
                 IngestResult.Failed(userMsgId, agentResult.reason)
@@ -458,7 +475,8 @@ object ReminderPipeline {
                             linkedReminderId = null,
                             parseStatus = ParseStatus.PENDING_PARSE,
                             messageType = MessageType.BOT_QUEUED,
-                            containerId = containerId
+                            containerId = containerId,
+                            sourceLabel = SOURCE_LOCAL_QUEUED
                         )
                     )
                     enqueuePendingParseWork(appContext)
@@ -477,7 +495,8 @@ object ReminderPipeline {
         source: ReminderSource,
         createdAtMs: Long,
         zoneId: ZoneId,
-        containerId: Long
+        containerId: Long,
+        sourceLabel: String
     ): IngestResult {
         return when (action) {
             is AgentAction.CreateReminder -> {
@@ -502,6 +521,7 @@ object ReminderPipeline {
                         createdAtMs = createdAtMs + index,
                         zoneId = zoneId,
                         containerId = containerId,
+                        sourceLabel = sourceLabel,
                         customConfirmationText = customText
                     )
                     if (firstSaved == null) firstSaved = saved
@@ -511,7 +531,8 @@ object ReminderPipeline {
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
                         timestampMs = createdAtMs + action.reminders.size + 1L,
-                        text = action.reply
+                        text = action.reply,
+                        sourceLabel = sourceLabel
                     )
                 }
                 IngestResult.Scheduled(firstSaved!!)
@@ -544,7 +565,8 @@ object ReminderPipeline {
                         linkedReminderId = null,
                         parseStatus = ParseStatus.PARSED,
                         messageType = MessageType.BREAKDOWN_PROPOSAL,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = sourceLabel
                     )
                 )
                 IngestResult.Handled("Proposed ${steps.size} tasks")
@@ -572,7 +594,8 @@ object ReminderPipeline {
                             linkedReminderId = null,
                             parseStatus = ParseStatus.PARSED,
                             messageType = MessageType.BOT_ALARM,
-                            containerId = containerId
+                            containerId = containerId,
+                            sourceLabel = sourceLabel
                         )
                     )
                     IngestResult.Handled("Alarm set for ${launchResult.timeLabel}")
@@ -593,6 +616,7 @@ object ReminderPipeline {
                         createdAtMs = createdAtMs,
                         zoneId = zoneId,
                         containerId = containerId,
+                        sourceLabel = sourceLabel,
                         customConfirmationText = fallbackText
                     )
                     IngestResult.Scheduled(saved)
@@ -606,7 +630,8 @@ object ReminderPipeline {
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
                         timestampMs = createdAtMs + 1L,
-                        text = "I couldn't find reminder #${action.reminderId} — it may have already been deleted."
+                        text = "I couldn't find reminder #${action.reminderId} — it may have already been deleted.",
+                        sourceLabel = sourceLabel
                     )
                     IngestResult.Handled("Reminder not found")
                 } else {
@@ -630,7 +655,8 @@ object ReminderPipeline {
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
                         timestampMs = createdAtMs + 1L,
-                        text = action.reply
+                        text = action.reply,
+                        sourceLabel = sourceLabel
                     )
                     IngestResult.Handled("Updated reminder #${updated.id}")
                 }
@@ -643,7 +669,8 @@ object ReminderPipeline {
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
                         timestampMs = createdAtMs + 1L,
-                        text = "That reminder isn't on your schedule anymore."
+                        text = "That reminder isn't on your schedule anymore.",
+                        sourceLabel = sourceLabel
                     )
                     IngestResult.Handled("Reminder already removed")
                 } else {
@@ -656,7 +683,8 @@ object ReminderPipeline {
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
                         timestampMs = createdAtMs + 1L,
-                        text = action.reply
+                        text = action.reply,
+                        sourceLabel = sourceLabel
                     )
                     IngestResult.Handled("Deleted reminder #${existing.id}")
                 }
@@ -670,7 +698,8 @@ object ReminderPipeline {
                     timestampMs = createdAtMs + 1L,
                     noteText = action.noteText,
                     zoneId = zoneId,
-                    customReply = action.reply
+                    customReply = action.reply,
+                    sourceLabel = sourceLabel
                 )
             }
 
@@ -679,7 +708,8 @@ object ReminderPipeline {
                     chatMessageDao = chatMessageDao,
                     containerId = containerId,
                     timestampMs = createdAtMs + 1L,
-                    text = action.reply
+                    text = action.reply,
+                    sourceLabel = sourceLabel
                 )
                 IngestResult.Handled(action.reply)
             }
@@ -722,7 +752,8 @@ object ReminderPipeline {
                         linkedReminderId = null,
                         parseStatus = ParseStatus.PARSED,
                         messageType = MessageType.BOT_ALARM,
-                        containerId = containerId
+                        containerId = containerId,
+                        sourceLabel = SOURCE_LOCAL_ALARM
                     )
                 )
                 return IngestResult.Handled("Alarm set for ${launchResult.timeLabel}")
@@ -737,6 +768,7 @@ object ReminderPipeline {
                     createdAtMs = createdAtMs,
                     zoneId = zoneId,
                     containerId = containerId,
+                    sourceLabel = SOURCE_LOCAL_ALARM,
                     customConfirmationText = fallbackMsg
                 )
                 return IngestResult.Scheduled(saved)
@@ -753,6 +785,7 @@ object ReminderPipeline {
                 createdAtMs = createdAtMs,
                 zoneId = zoneId,
                 containerId = containerId,
+                sourceLabel = SOURCE_LOCAL_ALARM,
                 customConfirmationText = fallbackMsg
             )
             return IngestResult.Scheduled(saved)
@@ -766,7 +799,8 @@ object ReminderPipeline {
         timestampMs: Long,
         noteText: String,
         zoneId: ZoneId,
-        customReply: String?
+        customReply: String?,
+        sourceLabel: String = SOURCE_LOCAL_OBSIDIAN
     ): IngestResult {
         return when (
             val result = ObsidianVaultManager.appendInboxNote(
@@ -783,7 +817,8 @@ object ReminderPipeline {
                     chatMessageDao = chatMessageDao,
                     containerId = containerId,
                     timestampMs = timestampMs,
-                    text = replyText
+                    text = replyText,
+                    sourceLabel = sourceLabel
                 )
                 IngestResult.Handled("Saved note to Inbox.md")
             }
@@ -796,7 +831,8 @@ object ReminderPipeline {
                     text = encodeActionHintJson(
                         text = "Connect your Obsidian vault in Settings to save \"$noteText\" to Inbox.md.",
                         action = "open_settings"
-                    )
+                    ),
+                    sourceLabel = SOURCE_LOCAL
                 )
                 IngestResult.Handled("Vault not connected")
             }
@@ -809,7 +845,8 @@ object ReminderPipeline {
                     text = encodeActionHintJson(
                         text = "Couldn't write to Inbox.md (${result.reason}). Check vault folder permissions in Settings.",
                         action = "open_settings"
-                    )
+                    ),
+                    sourceLabel = SOURCE_LOCAL
                 )
                 IngestResult.Handled("Vault write error")
             }
@@ -996,7 +1033,8 @@ object ReminderPipeline {
         chatMessageDao: com.reminderapp.data.dao.ChatMessageDao,
         containerId: Long,
         timestampMs: Long,
-        text: String
+        text: String,
+        sourceLabel: String = SOURCE_LOCAL
     ) {
         chatMessageDao.insert(
             ChatMessageEntity(
@@ -1006,7 +1044,8 @@ object ReminderPipeline {
                 linkedReminderId = null,
                 parseStatus = ParseStatus.PARSED,
                 messageType = MessageType.BOT_CHAT,
-                containerId = containerId
+                containerId = containerId,
+                sourceLabel = sourceLabel
             )
         )
     }
@@ -1020,6 +1059,7 @@ object ReminderPipeline {
         createdAtMs: Long,
         zoneId: ZoneId,
         containerId: Long,
+        sourceLabel: String,
         customConfirmationText: String? = null
     ): ReminderEntity {
         val entity = ReminderEntity(
@@ -1046,7 +1086,8 @@ object ReminderPipeline {
                 linkedReminderId = reminderId,
                 parseStatus = ParseStatus.PARSED,
                 messageType = MessageType.BOT_CONFIRMATION,
-                containerId = containerId
+                containerId = containerId,
+                sourceLabel = sourceLabel
             )
         )
         return savedReminder

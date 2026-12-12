@@ -54,7 +54,8 @@ class VipWatchWorker(
                 timestampMs = nowMs,
                 linkedReminderId = reminderId,
                 parseStatus = ParseStatus.PARSED,
-                messageType = MessageType.BOT_CONFIRMATION
+                messageType = MessageType.BOT_CONFIRMATION,
+                sourceLabel = "Local"
             )
         )
 

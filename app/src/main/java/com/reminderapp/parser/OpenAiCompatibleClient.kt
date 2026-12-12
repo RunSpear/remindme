@@ -93,19 +93,31 @@ sealed class AgentAction {
 }
 
 sealed class AgentRunResult {
-    data class Success(val action: AgentAction, val usedBackup: Boolean = false) : AgentRunResult()
+    data class Success(
+        val action: AgentAction,
+        val usedBackup: Boolean = false,
+        val modelName: String = ""
+    ) : AgentRunResult()
     data class RetryableFailure(val reason: String) : AgentRunResult()
     data class PermanentFailure(val reason: String) : AgentRunResult()
 }
 
 sealed class AiParseResult {
-    data class Success(val parsed: ParsedReminder, val usedBackup: Boolean = false) : AiParseResult()
+    data class Success(
+        val parsed: ParsedReminder,
+        val usedBackup: Boolean = false,
+        val modelName: String = ""
+    ) : AiParseResult()
     data class RetryableFailure(val reason: String) : AiParseResult()
     data class PermanentFailure(val reason: String) : AiParseResult()
 }
 
 sealed class BreakdownResult {
-    data class Success(val steps: List<BreakdownStep>, val usedBackup: Boolean = false) : BreakdownResult()
+    data class Success(
+        val steps: List<BreakdownStep>,
+        val usedBackup: Boolean = false,
+        val modelName: String = ""
+    ) : BreakdownResult()
     data class Error(val message: String) : BreakdownResult()
 }
 
@@ -226,7 +238,11 @@ object OpenAiCompatibleClient {
             )
         ) {
             is FailoverOutcome.Succeeded ->
-                AgentRunResult.Success(outcome.value, usedBackup = outcome.usedBackup)
+                AgentRunResult.Success(
+                    action = outcome.value,
+                    usedBackup = outcome.usedBackup,
+                    modelName = outcome.modelName
+                )
 
             is FailoverOutcome.AllFailed -> {
                 if (outcome.anyRetryable) {
@@ -496,7 +512,11 @@ object OpenAiCompatibleClient {
             )
         ) {
             is FailoverOutcome.Succeeded ->
-                AiParseResult.Success(outcome.value, usedBackup = outcome.usedBackup)
+                AiParseResult.Success(
+                    parsed = outcome.value,
+                    usedBackup = outcome.usedBackup,
+                    modelName = outcome.modelName
+                )
 
             is FailoverOutcome.AllFailed -> {
                 if (outcome.anyRetryable) {
@@ -551,11 +571,28 @@ object OpenAiCompatibleClient {
             )
         ) {
             is FailoverOutcome.Succeeded ->
-                BreakdownResult.Success(outcome.value, usedBackup = outcome.usedBackup)
+                BreakdownResult.Success(
+                    steps = outcome.value,
+                    usedBackup = outcome.usedBackup,
+                    modelName = outcome.modelName
+                )
 
             is FailoverOutcome.AllFailed ->
                 BreakdownResult.Error(outcome.summaryReason)
         }
+    }
+
+    fun formatAiSourceLabel(isBackup: Boolean, modelName: String): String {
+        val prefix = if (isBackup) "Backup" else "Primary"
+        val trimmed = modelName.trim()
+        val shortModel = when {
+            trimmed.isEmpty() -> ""
+            trimmed.equals("openrouter/free", ignoreCase = true) ||
+                trimmed.substringAfterLast('/').lowercase(Locale.ROOT) in setOf("free", "auto", "latest") -> trimmed
+            trimmed.contains('/') -> trimmed.substringAfterLast('/')
+            else -> trimmed
+        }
+        return if (shortModel.isNotEmpty()) "$prefix · $shortModel" else prefix
     }
 
     fun testConnection(endpoint: AiEndpointConfig): ConnectionTestResult {
@@ -842,7 +879,11 @@ object OpenAiCompatibleClient {
     )
 
     private sealed class FailoverOutcome<out T> {
-        data class Succeeded<T>(val value: T, val usedBackup: Boolean) : FailoverOutcome<T>()
+        data class Succeeded<T>(
+            val value: T,
+            val usedBackup: Boolean,
+            val modelName: String
+        ) : FailoverOutcome<T>()
         data class AllFailed(val anyRetryable: Boolean, val summaryReason: String) : FailoverOutcome<Nothing>()
     }
 
@@ -922,7 +963,11 @@ object OpenAiCompatibleClient {
                     } else {
                         val parsed = parser(content)
                         if (parsed != null) {
-                            return FailoverOutcome.Succeeded(parsed, usedBackup = slot.usedBackup)
+                            return FailoverOutcome.Succeeded(
+                                value = parsed,
+                                usedBackup = slot.usedBackup,
+                                modelName = slot.config.modelName.trim()
+                            )
                         }
                         failures.add(
                             AttemptFailure(

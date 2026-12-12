@@ -12,5 +12,6 @@ data class ChatMessageEntity(
     val linkedReminderId: Long? = null,
     val parseStatus: ParseStatus = ParseStatus.PARSED,
     val messageType: MessageType = MessageType.USER_INPUT,
-    val containerId: Long = 1L
+    val containerId: Long = 1L,
+    val sourceLabel: String? = null
 )
