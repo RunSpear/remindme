@@ -268,9 +268,9 @@ private fun QuickCaptureOverlay(
                 ) {
                     Text(
                         text = if (launchData.source == ReminderSource.SHARE_SHEET) {
-                            "Save shared reminder"
+                            "Save to Beacon"
                         } else {
-                            "Quick reminder"
+                            "Quick Beacon"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
@@ -307,7 +307,7 @@ private fun QuickCaptureOverlay(
                     value = textFieldValue,
                     onValueChange = { textFieldValue = it },
                     enabled = !isSubmitting,
-                    placeholder = { Text("Remind me to...") },
+                    placeholder = { Text("Drop a reminder, /note, or /alarm...") },
                     supportingText = { Text("e.g. Call Mom 6pm · !urgent") },
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(

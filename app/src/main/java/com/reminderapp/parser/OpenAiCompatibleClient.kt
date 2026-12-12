@@ -166,7 +166,7 @@ object OpenAiCompatibleClient {
         }
 
         val systemPrompt = buildString {
-            appendLine("You are RemindMe, a warm, concise, helpful personal scheduling friend.")
+            appendLine("You are Beacon, a sharp, friendly personal assistant.")
             appendLine("created_at: $createdAtIso")
             appendLine("timezone: ${zoneId.id}")
             appendLine()

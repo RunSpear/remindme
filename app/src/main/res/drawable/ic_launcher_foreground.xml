@@ -4,7 +4,45 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Soft electric cyan glow behind core -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#7DD3FC"
+        android:pathData="M54,40 A20,20 0 1,1 53.99,40 Z" />
+
+    <!-- Outer upward beacon signal arc (stays cleanly within 66dp safe zone: ~31..77) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M31.5,53.5 A23.5,23.5 0 0,1 76.5,53.5"
+        android:strokeColor="#7DD3FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Inner upward beacon signal arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M39.5,55.5 A15,15 0 0,1 68.5,55.5"
+        android:strokeColor="#BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Minimalist pedestal beam base -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M45,74 L63,74"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#7DD3FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Central glowing core diamond -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,28c-10.5,0 -19,8.5 -19,19v13l-6,6v3h50v-3l-6,-6V47c0,-10.5 -8.5,-19 -19,-19zM54,80c3.9,0 7,-3.1 7,-7H47c0,3.9 3.1,7 7,7z" />
+        android:pathData="M54,48 L63,58 L54,68 L45,58 Z" />
+
+    <!-- Crisp inner cyan-tinted highlight -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M54,53 L58,58 L54,63 L50,58 Z" />
 </vector>
