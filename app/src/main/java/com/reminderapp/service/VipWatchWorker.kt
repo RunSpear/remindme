@@ -12,6 +12,7 @@ import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderSource
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.engine.NotificationHelper
+import com.reminderapp.widget.BeaconWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -61,6 +62,7 @@ class VipWatchWorker(
 
         NotificationHelper.showReminderNotification(applicationContext, savedReminder)
         ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
+        BeaconWidgetUpdater.refreshAll(applicationContext)
         Result.success()
     }
 

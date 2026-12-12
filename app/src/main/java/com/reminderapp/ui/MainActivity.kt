@@ -1,6 +1,7 @@
 package com.reminderapp.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -70,10 +71,14 @@ private enum class AppScreen {
 class MainActivity : ComponentActivity() {
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    private var pendingOpenContainerId by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            pendingOpenContainerId = extractOpenContainerId(intent)
+        }
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
@@ -88,6 +93,13 @@ class MainActivity : ComponentActivity() {
             val settingsState by mainViewModel.settingsState.collectAsState()
             val activeContainer by mainViewModel.activeContainer.collectAsState()
             var currentScreen by rememberSaveable { mutableStateOf(AppScreen.CHAT) }
+
+            LaunchedEffect(pendingOpenContainerId) {
+                val targetId = pendingOpenContainerId ?: return@LaunchedEffect
+                mainViewModel.selectContainer(targetId)
+                currentScreen = AppScreen.CHAT
+                pendingOpenContainerId = null
+            }
 
             val appearanceMode = AppearanceMode.fromKey(settingsState.appearanceMode)
             val darkTheme = resolveDarkTheme(appearanceMode)
@@ -132,6 +144,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractOpenContainerId(intent)?.let { pendingOpenContainerId = it }
+    }
+
+    private fun extractOpenContainerId(intent: Intent?): Long? {
+        return intent?.getLongExtra(EXTRA_OPEN_CONTAINER_ID, -1L)?.takeIf { it > 0L }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_CONTAINER_ID = "extra_open_container_id"
     }
 }
 

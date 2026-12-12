@@ -27,6 +27,7 @@ import com.reminderapp.parser.ReminderPipeline
 import com.reminderapp.service.DailyCheckInScheduler
 import com.reminderapp.ui.theme.AppThemePreset
 import com.reminderapp.ui.theme.AppearanceMode
+import com.reminderapp.widget.BeaconWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -273,6 +274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _selectedContainerId.value = newId
             settingsStore.lastContainerId = newId
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -294,6 +296,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     themeKey = resolvedTheme
                 )
             )
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -318,6 +321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settingsStore.lastContainerId = fallback.id
             }
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -338,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             reminderDao.deleteActiveByContainer(containerId)
             chatMessageDao.deleteByContainer(containerId)
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
             _snackbarEvents.tryEmit("Cleared chat and pending reminders")
         }
     }
@@ -359,6 +364,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AlarmScheduler.scheduleReminder(appContext, updated)
             }
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -371,6 +377,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AlarmScheduler.scheduleReminder(appContext, updated)
             }
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -381,6 +388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             chatMessageDao.deleteByLinkedReminderId(reminderId)
             reminderDao.deleteById(reminderId)
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -405,6 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 
@@ -476,6 +485,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _snackbarEvents.tryEmit(summary)
             ObsidianVaultManager.syncBotRemindersIfEnabled(appContext)
+            BeaconWidgetUpdater.refreshAll(appContext)
         }
     }
 

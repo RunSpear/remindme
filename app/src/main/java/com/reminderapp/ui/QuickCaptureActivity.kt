@@ -187,9 +187,10 @@ class QuickCaptureActivity : ComponentActivity() {
         val source = sourceName
             ?.let { name -> runCatching { ReminderSource.valueOf(name) }.getOrNull() }
             ?: ReminderSource.QUICK_TILE
+        val prefill = intent?.getStringExtra(EXTRA_PREFILL_TEXT).orEmpty()
 
         return QuickCaptureLaunchData(
-            initialText = "",
+            initialText = capSharedText(prefill),
             source = source
         )
     }
@@ -206,6 +207,7 @@ class QuickCaptureActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SOURCE = "extra_source"
+        const val EXTRA_PREFILL_TEXT = "extra_prefill_text"
         private const val MAX_SHARED_TEXT_LENGTH = 2_000
     }
 }

@@ -22,6 +22,7 @@ import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.engine.AlarmLauncher
 import com.reminderapp.engine.AlarmScheduler
 import com.reminderapp.engine.NotificationHelper
+import com.reminderapp.widget.BeaconWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -651,6 +652,7 @@ object ReminderPipeline {
                         )
                     }
                     triggerAsyncVaultSync(appContext)
+                    BeaconWidgetUpdater.refreshAll(appContext)
                     insertBotChat(
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
@@ -679,6 +681,7 @@ object ReminderPipeline {
                     chatMessageDao.deleteByLinkedReminderId(existing.id)
                     reminderDao.deleteById(existing.id)
                     triggerAsyncVaultSync(appContext)
+                    BeaconWidgetUpdater.refreshAll(appContext)
                     insertBotChat(
                         chatMessageDao = chatMessageDao,
                         containerId = containerId,
@@ -1076,6 +1079,7 @@ object ReminderPipeline {
         val savedReminder = entity.copy(id = reminderId)
         AlarmScheduler.scheduleReminder(appContext, savedReminder)
         triggerAsyncVaultSync(appContext)
+        BeaconWidgetUpdater.refreshAll(appContext)
 
         chatMessageDao.insert(
             ChatMessageEntity(

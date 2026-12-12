@@ -10,6 +10,7 @@ import com.reminderapp.data.AppDatabase
 import com.reminderapp.data.ObsidianVaultManager
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
+import com.reminderapp.widget.BeaconWidgetUpdater
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
@@ -86,6 +87,7 @@ class MidnightRolloverWorker(
         }
         if (anyRolled) {
             ObsidianVaultManager.syncBotRemindersIfEnabled(applicationContext)
+            BeaconWidgetUpdater.refreshAll(applicationContext)
         }
 
         MidnightRolloverScheduler.scheduleNextMidnight(applicationContext)
