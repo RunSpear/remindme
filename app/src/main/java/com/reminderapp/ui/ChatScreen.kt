@@ -116,6 +116,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -786,7 +787,8 @@ private fun ChatMessageItem(
                     timestampMs = message.timestampMs,
                     shape = shape,
                     showTimestamp = isGroupEnd,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    sourceLabel = message.sourceLabel
                 )
             }
         }
@@ -1098,13 +1100,11 @@ private fun ConfirmationBotBubble(
                     )
                 }
 
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1149,13 +1149,11 @@ private fun QueuedBotBubble(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1203,13 +1201,11 @@ private fun FailedBotBubble(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1286,7 +1282,8 @@ private fun BreakdownProposalBubble(
             timestampMs = message.timestampMs,
             shape = shape,
             showTimestamp = showTimestamp,
-            onOpenSettings = {}
+            onOpenSettings = {},
+            sourceLabel = message.sourceLabel
         )
         return
     }
@@ -1417,13 +1414,11 @@ private fun BreakdownProposalBubble(
                     }
                 }
 
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1536,13 +1531,11 @@ private fun UpcomingListBotBubble(
                     }
                 }
 
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1622,13 +1615,11 @@ private fun AlarmBotBubble(
                     )
                 }
 
-                if (showTimestamp) {
-                    Text(
-                        text = formatReminderTime(message.timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                BotBubbleFooter(
+                    sourceLabel = message.sourceLabel,
+                    timestampMs = message.timestampMs,
+                    showTimestamp = showTimestamp
+                )
             }
         }
     }
@@ -1641,7 +1632,8 @@ private fun GenericBotBubble(
     timestampMs: Long,
     shape: RoundedCornerShape,
     showTimestamp: Boolean,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    sourceLabel: String? = null
 ) {
     val clipboardManager = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
@@ -1705,14 +1697,64 @@ private fun GenericBotBubble(
                         }
                     )
                 }
-                if (showTimestamp) {
+                BotBubbleFooter(
+                    sourceLabel = sourceLabel,
+                    timestampMs = timestampMs,
+                    showTimestamp = showTimestamp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotBubbleFooter(
+    sourceLabel: String?,
+    timestampMs: Long,
+    showTimestamp: Boolean
+) {
+    val cleanSource = sourceLabel?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanSource == null && !showTimestamp) return
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (cleanSource != null) {
+                val dotColor = when {
+                    cleanSource.startsWith("Primary", ignoreCase = true) -> MaterialTheme.colorScheme.primary
+                    cleanSource.startsWith("Backup", ignoreCase = true) -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
                     Text(
-                        text = formatReminderTime(timestampMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        text = cleanSource,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
+
+        if (showTimestamp) {
+            Text(
+                text = formatReminderTime(timestampMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
         }
     }
 }
