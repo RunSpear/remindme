@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.reminderapp.data.entity.ChatContainerEntity
 import com.reminderapp.ui.theme.AppThemePreset
 import com.reminderapp.ui.theme.ExpressiveMotion
+import com.reminderapp.ui.theme.LocalExpressiveColors
 import com.reminderapp.ui.theme.accentColorForThemeKey
 
 val CURATED_SPACE_ICONS = listOf(
@@ -103,6 +104,7 @@ fun LiveChatHeader(
     onEditCurrentSpace: () -> Unit,
     onClearChat: () -> Unit,
     onOpenSettings: () -> Unit,
+    reminderCountsByContainer: Map<Long, Int> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -243,6 +245,7 @@ fun LiveChatHeader(
                     SpacePillChip(
                         container = container,
                         selected = isSelected,
+                        reminderCount = reminderCountsByContainer[container.id] ?: 0,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectContainer(container.id)
@@ -261,7 +264,7 @@ fun LiveChatHeader(
                         shape = RoundedCornerShape(20.dp),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                         )
                     ) {
                         Row(
@@ -284,7 +287,8 @@ fun LiveChatHeader(
             }
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                thickness = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
             )
         }
     }
@@ -296,10 +300,12 @@ private fun LiveHeaderSubtitle(
     queuedOfflineCount: Int,
     activeReminderCount: Int
 ) {
+    val semanticColors = LocalExpressiveColors.current
+
     if (isAiThinking) {
         val transition = rememberInfiniteTransition(label = "header_thinking")
         val pulseAlpha by transition.animateFloat(
-            initialValue = 0.45f,
+            initialValue = 0.38f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 650),
@@ -307,38 +313,68 @@ private fun LiveHeaderSubtitle(
             ),
             label = "header_thinking_alpha"
         )
-        Text(
-            text = "Thinking...",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha))
+            )
+            Text(
+                text = "Thinking...",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     } else if (queuedOfflineCount > 0) {
-        Text(
-            text = "$queuedOfflineCount queued offline",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.tertiary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    } else if (activeReminderCount > 0) {
-        val noun = if (activeReminderCount == 1) "reminder" else "reminders"
-        Text(
-            text = "$activeReminderCount active $noun · Ready",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(semanticColors.warning)
+            )
+            Text(
+                text = "$queuedOfflineCount queued offline",
+                style = MaterialTheme.typography.labelMedium,
+                color = semanticColors.warning,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     } else {
-        Text(
-            text = "All clear · Ready",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        val subtitleText = if (activeReminderCount > 0) {
+            val noun = if (activeReminderCount == 1) "reminder" else "reminders"
+            "$activeReminderCount active $noun · Ready"
+        } else {
+            "All clear · Ready"
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(semanticColors.success)
+            )
+            Text(
+                text = subtitleText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -346,6 +382,7 @@ private fun LiveHeaderSubtitle(
 private fun SpacePillChip(
     container: ChatContainerEntity,
     selected: Boolean,
+    reminderCount: Int = 0,
     onClick: () -> Unit
 ) {
     val scale by animateFloatAsState(
@@ -375,7 +412,7 @@ private fun SpacePillChip(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
         },
         animationSpec = ExpressiveMotion.snappy(),
         label = "space_pill_border"
@@ -405,6 +442,24 @@ private fun SpacePillChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (reminderCount > 0) {
+                Surface(
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    contentColor = contentColor,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (reminderCount > 99) "99+" else reminderCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -447,7 +502,11 @@ fun ContainersBottomSheet(
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
                 ) {
                     Text(
                         text = "${containers.size} total",
@@ -477,7 +536,7 @@ fun ContainersBottomSheet(
                             onDismiss()
                         },
                         color = if (isActive) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
                         },
@@ -485,9 +544,9 @@ fun ContainersBottomSheet(
                         border = BorderStroke(
                             width = if (isActive) 1.5.dp else 1.dp,
                             color = if (isActive) {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                             }
                         ),
                         modifier = Modifier.fillMaxWidth()
@@ -500,8 +559,12 @@ fun ContainersBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Surface(
-                                color = accentColor.copy(alpha = 0.16f),
+                                color = accentColor.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = accentColor.copy(alpha = 0.28f)
+                                ),
                                 modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -680,21 +743,23 @@ fun CreateEditSpaceSheet(
 
             // Live tinted space preview banner
             Surface(
-                color = animatedAccent.copy(alpha = 0.14f),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, animatedAccent.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, animatedAccent.copy(alpha = 0.42f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(animatedAccent.copy(alpha = 0.10f))
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Surface(
-                        color = animatedAccent.copy(alpha = 0.22f),
+                        color = animatedAccent.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, animatedAccent.copy(alpha = 0.3f)),
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -772,7 +837,7 @@ fun CreateEditSpaceSheet(
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                 }
                             ),
                             modifier = Modifier
@@ -893,7 +958,7 @@ internal fun ThemeSwatchChip(
             color = if (selected) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
             }
         ),
         modifier = Modifier.scale(scale)
@@ -952,6 +1017,8 @@ fun ClearChatDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
         title = {
             Text(
                 text = "Clear $containerName?",
@@ -970,6 +1037,10 @@ fun ClearChatDialog(
                 FilledTonalButton(
                     onClick = onClearMessagesOnly,
                     shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -986,7 +1057,7 @@ fun ClearChatDialog(
                     ),
                     border = BorderStroke(
                         width = 1.dp,
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {

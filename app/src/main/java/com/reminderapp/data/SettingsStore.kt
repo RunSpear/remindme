@@ -11,14 +11,14 @@ class SettingsStore(context: Context) {
         get() = AiEndpointConfig(
             baseUrl = prefs.getString(KEY_PRIMARY_BASE_URL, DEFAULT_PRIMARY_BASE_URL)
                 ?: DEFAULT_PRIMARY_BASE_URL,
-            apiKey = prefs.getString(KEY_PRIMARY_API_KEY, "") ?: "",
+            apiKey = readSecret(KEY_PRIMARY_API_KEY),
             modelName = prefs.getString(KEY_PRIMARY_MODEL_NAME, DEFAULT_PRIMARY_MODEL)
                 ?: DEFAULT_PRIMARY_MODEL
         )
         set(value) {
             prefs.edit()
                 .putString(KEY_PRIMARY_BASE_URL, value.baseUrl)
-                .putString(KEY_PRIMARY_API_KEY, value.apiKey)
+                .putString(KEY_PRIMARY_API_KEY, KeystoreSecretBox.encrypt(value.apiKey))
                 .putString(KEY_PRIMARY_MODEL_NAME, value.modelName)
                 .apply()
         }
@@ -26,16 +26,29 @@ class SettingsStore(context: Context) {
     var backupEndpoint: AiEndpointConfig
         get() = AiEndpointConfig(
             baseUrl = prefs.getString(KEY_BACKUP_BASE_URL, "") ?: "",
-            apiKey = prefs.getString(KEY_BACKUP_API_KEY, "") ?: "",
+            apiKey = readSecret(KEY_BACKUP_API_KEY),
             modelName = prefs.getString(KEY_BACKUP_MODEL_NAME, "") ?: ""
         )
         set(value) {
             prefs.edit()
                 .putString(KEY_BACKUP_BASE_URL, value.baseUrl)
-                .putString(KEY_BACKUP_API_KEY, value.apiKey)
+                .putString(KEY_BACKUP_API_KEY, KeystoreSecretBox.encrypt(value.apiKey))
                 .putString(KEY_BACKUP_MODEL_NAME, value.modelName)
                 .apply()
         }
+
+    private fun readSecret(key: String): String {
+        val stored = prefs.getString(key, "") ?: ""
+        if (stored.isBlank()) return ""
+        val result = KeystoreSecretBox.decrypt(stored)
+        if (result.needsMigration && result.value.isNotBlank()) {
+            val encrypted = KeystoreSecretBox.encrypt(result.value)
+            if (encrypted != stored && KeystoreSecretBox.isEncryptedPayload(encrypted)) {
+                prefs.edit().putString(key, encrypted).apply()
+            }
+        }
+        return result.value
+    }
 
     var dailyCheckInEnabled: Boolean
         get() = prefs.getBoolean(KEY_DAILY_CHECKIN_ENABLED, DEFAULT_DAILY_CHECKIN_ENABLED)
