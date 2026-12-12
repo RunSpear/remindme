@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reminderapp.ui.theme.AppThemePreset
 import com.reminderapp.ui.theme.AppearanceMode
+import com.reminderapp.ui.theme.ExpressiveMotion
 import com.reminderapp.ui.theme.ExpressiveTheme
 import com.reminderapp.ui.theme.resolveDarkTheme
 
@@ -150,6 +154,7 @@ private fun ReminderAppRoot(
     val activeContainerId by viewModel.activeContainerId.collectAsState()
     val activeContainer by viewModel.activeContainer.collectAsState()
     val activeReminderCount by viewModel.activeReminderCountForContainer.collectAsState()
+    val activeReminderCountsByContainer by viewModel.activeReminderCountsByContainer.collectAsState()
     val queuedOfflineCount by viewModel.queuedOfflineCountForContainer.collectAsState()
     val isAiThinking by viewModel.isAiThinking.collectAsState()
 
@@ -186,7 +191,19 @@ private fun ReminderAppRoot(
     ) { innerPadding ->
         AnimatedContent(
             targetState = currentScreen,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                if (targetState == AppScreen.CALENDAR) {
+                    (slideInHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { it / 5 } +
+                        fadeIn(animationSpec = ExpressiveMotion.gentleSpring())) togetherWith
+                        (slideOutHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { -it / 5 } +
+                            fadeOut(animationSpec = ExpressiveMotion.gentleSpring()))
+                } else {
+                    (slideInHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { -it / 5 } +
+                        fadeIn(animationSpec = ExpressiveMotion.gentleSpring())) togetherWith
+                        (slideOutHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { it / 5 } +
+                            fadeOut(animationSpec = ExpressiveMotion.gentleSpring()))
+                }
+            },
             label = "main_screen_transition",
             modifier = Modifier
                 .fillMaxSize()
@@ -213,7 +230,8 @@ private fun ReminderAppRoot(
                                 showCreateEditSheet = true
                             },
                             onClearChat = { showClearChatDialog = true },
-                            onOpenSettings = { showSettings = true }
+                            onOpenSettings = { showSettings = true },
+                            reminderCountsByContainer = activeReminderCountsByContainer
                         )
                         ChatScreen(
                             activeContainer = activeContainer,
@@ -380,33 +398,42 @@ private fun CalendarTopHeader(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            FilledTonalIconButton(onClick = onBackToChat) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to Chat"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FilledTonalIconButton(onClick = onBackToChat) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to Chat"
+                    )
+                }
+                Text(
+                    text = "Calendar",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings"
+                    )
+                }
             }
-            Text(
-                text = "Calendar",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
             )
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings"
-                )
-            }
         }
     }
 }

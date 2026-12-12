@@ -145,6 +145,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    val activeReminderCountsByContainer: StateFlow<Map<Long, Int>> =
+        reminders
+            .map { allReminders ->
+                allReminders
+                    .filter { it.status == ReminderStatus.PENDING || it.status == ReminderStatus.SNOOZED }
+                    .groupingBy { it.containerId }
+                    .eachCount()
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     val queuedOfflineCountForContainer: StateFlow<Int> =
         chatMessages
             .map { messages ->

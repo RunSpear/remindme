@@ -15,10 +15,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -49,7 +50,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +72,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -93,6 +92,7 @@ import com.reminderapp.data.entity.VipContactEntity
 import com.reminderapp.engine.AlarmScheduler
 import com.reminderapp.ui.theme.AppThemePreset
 import com.reminderapp.ui.theme.AppearanceMode
+import com.reminderapp.ui.theme.LocalExpressiveColors
 import com.reminderapp.ui.theme.accentColorForThemeKey
 import com.reminderapp.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.delay
@@ -236,14 +236,15 @@ fun SettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Settings",
@@ -252,13 +253,7 @@ fun SettingsSheet(
             )
 
             // Appearance & Theme Section
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Appearance & Theme",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
+            SettingsSectionCard(title = "Appearance & Theme") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Appearance",
@@ -279,7 +274,7 @@ fun SettingsSheet(
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
                                 contentColor = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -292,7 +287,7 @@ fun SettingsSheet(
                                     color = if (isSelected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                     }
                                 ),
                                 modifier = Modifier.weight(1f)
@@ -339,231 +334,259 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-            // Primary AI Provider Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Primary AI Provider",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                AiEndpointEditorSection(
-                    baseUrl = primaryBaseUrl,
-                    onBaseUrlChange = {
-                        primaryBaseUrl = it
-                        showSavedBadge = false
-                        onClearPrimaryTest()
-                    },
-                    apiKey = primaryApiKey,
-                    onApiKeyChange = {
-                        primaryApiKey = it
-                        showSavedBadge = false
-                        onClearPrimaryTest()
-                    },
-                    modelName = primaryModelName,
-                    onModelNameChange = {
-                        primaryModelName = it
-                        showSavedBadge = false
-                        onClearPrimaryTest()
-                    },
-                    onSelectPreset = { preset ->
-                        primaryBaseUrl = preset.baseUrl
-                        primaryModelName = preset.modelName
-                        showSavedBadge = false
-                        onClearPrimaryTest()
-                    },
-                    baseUrlPlaceholder = SettingsStore.DEFAULT_PRIMARY_BASE_URL,
-                    modelPlaceholder = SettingsStore.DEFAULT_PRIMARY_MODEL,
-                    testButtonLabel = "Test Primary",
-                    testState = primaryTestState,
-                    onTestConnection = {
-                        onTestPrimary(
-                            AiEndpointConfig(
-                                baseUrl = primaryBaseUrl,
-                                apiKey = primaryApiKey,
-                                modelName = primaryModelName
-                            )
-                        )
-                    }
-                )
-            }
-
-            // Collapsible Backup AI Provider Section
+            // AI Providers Section (Primary + Optional Backup + Security Posture)
             val isBackupActive = backupBaseUrl.isNotBlank() &&
                 backupApiKey.isNotBlank() &&
                 backupModelName.isNotBlank()
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsSectionCard(
+                title = "AI Providers",
+                subtitle = "Configure your primary endpoint and optional automatic fallback."
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Primary Endpoint",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    AiEndpointEditorSection(
+                        baseUrl = primaryBaseUrl,
+                        onBaseUrlChange = {
+                            primaryBaseUrl = it
+                            showSavedBadge = false
+                            onClearPrimaryTest()
+                        },
+                        apiKey = primaryApiKey,
+                        onApiKeyChange = {
+                            primaryApiKey = it
+                            showSavedBadge = false
+                            onClearPrimaryTest()
+                        },
+                        modelName = primaryModelName,
+                        onModelNameChange = {
+                            primaryModelName = it
+                            showSavedBadge = false
+                            onClearPrimaryTest()
+                        },
+                        onSelectPreset = { preset ->
+                            primaryBaseUrl = preset.baseUrl
+                            primaryModelName = preset.modelName
+                            showSavedBadge = false
+                            onClearPrimaryTest()
+                        },
+                        baseUrlPlaceholder = SettingsStore.DEFAULT_PRIMARY_BASE_URL,
+                        modelPlaceholder = SettingsStore.DEFAULT_PRIMARY_MODEL,
+                        testButtonLabel = "Test Primary",
+                        testState = primaryTestState,
+                        onTestConnection = {
+                            onTestPrimary(
+                                AiEndpointConfig(
+                                    baseUrl = primaryBaseUrl,
+                                    apiKey = primaryApiKey,
+                                    modelName = primaryModelName
+                                )
+                            )
+                        }
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { backupExpanded = !backupExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Backup AI Provider (Optional)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    color = if (isBackupActive) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (isBackupActive) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isBackupActive) "Active" else "Off",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (backupExpanded) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = if (backupExpanded) {
+                                        "Collapse backup AI provider"
+                                    } else {
+                                        "Expand backup AI provider"
+                                    },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = backupExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AiEndpointEditorSection(
+                                baseUrl = backupBaseUrl,
+                                onBaseUrlChange = {
+                                    backupBaseUrl = it
+                                    showSavedBadge = false
+                                    onClearBackupTest()
+                                },
+                                apiKey = backupApiKey,
+                                onApiKeyChange = {
+                                    backupApiKey = it
+                                    showSavedBadge = false
+                                    onClearBackupTest()
+                                },
+                                modelName = backupModelName,
+                                onModelNameChange = {
+                                    backupModelName = it
+                                    showSavedBadge = false
+                                    onClearBackupTest()
+                                },
+                                onSelectPreset = { preset ->
+                                    backupBaseUrl = preset.baseUrl
+                                    backupModelName = preset.modelName
+                                    showSavedBadge = false
+                                    onClearBackupTest()
+                                },
+                                baseUrlPlaceholder = "https://openrouter.ai/api/v1",
+                                modelPlaceholder = "openrouter/free",
+                                testButtonLabel = "Test Backup",
+                                testState = backupTestState,
+                                onTestConnection = {
+                                    onTestBackup(
+                                        AiEndpointConfig(
+                                            baseUrl = backupBaseUrl,
+                                            apiKey = backupApiKey,
+                                            modelName = backupModelName
+                                        )
+                                    )
+                                }
+                            )
+                            Text(
+                                text = "Auto-enabled when all 3 fields are filled. Clear to disable.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSaveAiSettings(
+                                AiEndpointConfig(
+                                    baseUrl = primaryBaseUrl,
+                                    apiKey = primaryApiKey,
+                                    modelName = primaryModelName
+                                ),
+                                AiEndpointConfig(
+                                    baseUrl = backupBaseUrl,
+                                    apiKey = backupApiKey,
+                                    modelName = backupModelName
+                                )
+                            )
+                            showSavedBadge = true
+                        }
+                    ) {
+                        Text("Save AI Settings")
+                    }
+                    if (showSavedBadge) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = LocalExpressiveColors.current.success
+                            )
+                            Text(
+                                text = "Saved",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LocalExpressiveColors.current.success
+                            )
+                        }
+                    }
+                }
+
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { backupExpanded = !backupExpanded }
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Backup AI Provider (Optional)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                color = if (isBackupActive) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                contentColor = if (isBackupActive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = if (isBackupActive) "Active" else "Off",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                            Icon(
-                                imageVector = if (backupExpanded) {
-                                    Icons.Rounded.ExpandLess
-                                } else {
-                                    Icons.Rounded.ExpandMore
-                                },
-                                contentDescription = if (backupExpanded) {
-                                    "Collapse backup AI provider"
-                                } else {
-                                    "Expand backup AI provider"
-                                },
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = backupExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AiEndpointEditorSection(
-                            baseUrl = backupBaseUrl,
-                            onBaseUrlChange = {
-                                backupBaseUrl = it
-                                showSavedBadge = false
-                                onClearBackupTest()
-                            },
-                            apiKey = backupApiKey,
-                            onApiKeyChange = {
-                                backupApiKey = it
-                                showSavedBadge = false
-                                onClearBackupTest()
-                            },
-                            modelName = backupModelName,
-                            onModelNameChange = {
-                                backupModelName = it
-                                showSavedBadge = false
-                                onClearBackupTest()
-                            },
-                            onSelectPreset = { preset ->
-                                backupBaseUrl = preset.baseUrl
-                                backupModelName = preset.modelName
-                                showSavedBadge = false
-                                onClearBackupTest()
-                            },
-                            baseUrlPlaceholder = "https://openrouter.ai/api/v1",
-                            modelPlaceholder = "openrouter/free",
-                            testButtonLabel = "Test Backup",
-                            testState = backupTestState,
-                            onTestConnection = {
-                                onTestBackup(
-                                    AiEndpointConfig(
-                                        baseUrl = backupBaseUrl,
-                                        apiKey = backupApiKey,
-                                        modelName = backupModelName
-                                    )
-                                )
-                            }
-                        )
-                        Text(
-                            text = "Auto-enabled when all 3 fields are filled. Clear to disable.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        onSaveAiSettings(
-                            AiEndpointConfig(
-                                baseUrl = primaryBaseUrl,
-                                apiKey = primaryApiKey,
-                                modelName = primaryModelName
-                            ),
-                            AiEndpointConfig(
-                                baseUrl = backupBaseUrl,
-                                apiKey = backupApiKey,
-                                modelName = backupModelName
-                            )
-                        )
-                        showSavedBadge = true
-                    }
-                ) {
-                    Text("Save AI Settings")
-                }
-                if (showSavedBadge) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Check,
+                            imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = LocalExpressiveColors.current.success
                         )
                         Text(
-                            text = "Saved",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "API keys are encrypted on-device with Android Keystore and sent only over HTTPS (or local loopback).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
             // Obsidian Vault Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Obsidian Vault",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Connect your local Obsidian vault folder (safe with FIT Git sync) for `/note` → Inbox.md, auto-mirrored Bot-Reminders.md, and optional AI context.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
+            SettingsSectionCard(
+                title = "Obsidian Vault",
+                subtitle = "Connect your local Obsidian vault folder (safe with FIT Git sync) for `/note` → Inbox.md, auto-mirrored Bot-Reminders.md, and optional AI context."
+            ) {
                 if (settingsState.obsidianTreeUri.isBlank()) {
                     FilledTonalButton(
                         onClick = { vaultTreeLauncher.launch(null) },
@@ -579,8 +602,12 @@ fun SettingsSheet(
                     }
                 } else {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -671,9 +698,17 @@ fun SettingsSheet(
                                     color = if (isChecked) {
                                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        MaterialTheme.colorScheme.surfaceContainer
                                     },
                                     shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isChecked) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        }
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -706,21 +741,11 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
             // VIP Watchlist Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "VIP Watchlist",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Nudge you when messages from VIP contacts go unanswered.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
+            SettingsSectionCard(
+                title = "VIP Watchlist",
+                subtitle = "Nudge you when messages from VIP contacts go unanswered."
+            ) {
                 if (vipContacts.isEmpty()) {
                     Text(
                         text = "No VIP contacts yet.",
@@ -779,15 +804,8 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
             // Daily Check-In Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Daily Check-In",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            SettingsSectionCard(title = "Daily Check-In") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -831,16 +849,11 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
             // Permissions Status Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Permissions",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
+            SettingsSectionCard(
+                title = "Permissions",
+                subtitle = "Tap any item to review or grant access in Android Settings."
+            ) {
                 PermissionStatusCard(
                     title = "Notifications",
                     description = "Required to alert you when reminders trigger.",
@@ -909,6 +922,46 @@ fun SettingsSheet(
 }
 
 @Composable
+private fun SettingsSectionCard(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
 private fun AiEndpointEditorSection(
     baseUrl: String,
     onBaseUrlChange: (String) -> Unit,
@@ -925,7 +978,7 @@ private fun AiEndpointEditorSection(
 ) {
     var showApiKey by remember { mutableStateOf(false) }
     val isTesting = testState is TestEndpointUiState.Testing
-    val successColor = if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val successColor = LocalExpressiveColors.current.success
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -1035,8 +1088,12 @@ private fun VipContactRow(
     onDelete: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1079,10 +1136,15 @@ private fun PermissionStatusCard(
     granted: Boolean,
     onClick: () -> Unit
 ) {
+    val semanticColors = LocalExpressiveColors.current
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1106,14 +1168,14 @@ private fun PermissionStatusCard(
                 ) {
                     Surface(
                         color = if (granted) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            semanticColors.successContainer
                         } else {
-                            MaterialTheme.colorScheme.tertiaryContainer
+                            semanticColors.warningContainer
                         },
                         contentColor = if (granted) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                            semanticColors.onSuccessContainer
                         } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
+                            semanticColors.onWarningContainer
                         },
                         shape = RoundedCornerShape(8.dp)
                     ) {

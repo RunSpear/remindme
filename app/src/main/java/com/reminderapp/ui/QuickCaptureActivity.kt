@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -175,7 +178,7 @@ class QuickCaptureActivity : ComponentActivity() {
                 else -> "$sharedSubject — $sharedText"
             }
             return QuickCaptureLaunchData(
-                initialText = combined,
+                initialText = capSharedText(combined),
                 source = ReminderSource.SHARE_SHEET
             )
         }
@@ -191,8 +194,19 @@ class QuickCaptureActivity : ComponentActivity() {
         )
     }
 
+    private fun capSharedText(text: String, maxLength: Int = MAX_SHARED_TEXT_LENGTH): String {
+        if (text.length <= maxLength) return text
+        val end = if (maxLength > 0 && Character.isHighSurrogate(text[maxLength - 1])) {
+            maxLength - 1
+        } else {
+            maxLength
+        }
+        return text.substring(0, end).trimEnd()
+    }
+
     companion object {
         const val EXTRA_SOURCE = "extra_source"
+        private const val MAX_SHARED_TEXT_LENGTH = 2_000
     }
 }
 
@@ -216,6 +230,7 @@ private fun QuickCaptureOverlay(
     }
     var isSubmitting by remember(launchKey) { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(launchKey) {
         focusRequester.requestFocus()
@@ -224,6 +239,7 @@ private fun QuickCaptureOverlay(
     val performSubmit = {
         val trimmed = textFieldValue.text.trim()
         if (trimmed.isNotEmpty() && !isSubmitting) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             isSubmitting = true
             onSubmit(trimmed) {
                 isSubmitting = false
@@ -243,11 +259,15 @@ private fun QuickCaptureOverlay(
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(24.dp),
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
+            tonalElevation = 2.dp,
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 16.dp)

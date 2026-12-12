@@ -1,6 +1,12 @@
 package com.reminderapp.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,9 +16,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +66,7 @@ import com.reminderapp.data.entity.ChatContainerEntity
 import com.reminderapp.data.entity.ReminderEntity
 import com.reminderapp.data.entity.ReminderStatus
 import com.reminderapp.ui.theme.ExpressiveMotion
+import com.reminderapp.ui.theme.LocalExpressiveColors
 import com.reminderapp.ui.theme.accentColorForThemeKey
 import java.time.DayOfWeek
 import java.time.Instant
@@ -112,13 +121,35 @@ fun CalendarScreen(
         remindersByDate[selectedDate].orEmpty().sortedBy { it.triggerAtMs }
     }
 
+    val (todayPendingCount, totalUpcomingCount) = remember(reminders, today, zoneId) {
+        var todayCount = 0
+        var upcomingCount = 0
+        reminders.forEach { reminder ->
+            if (reminder.status == ReminderStatus.PENDING || reminder.status == ReminderStatus.SNOOZED) {
+                val date = Instant.ofEpochMilli(reminder.triggerAtMs).atZone(zoneId).toLocalDate()
+                if (date == today) todayCount++
+                if (!date.isBefore(today)) upcomingCount++
+            }
+        }
+        todayCount to upcomingCount
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
+        CalendarSummaryStrip(
+            todayPendingCount = todayPendingCount,
+            totalUpcomingCount = totalUpcomingCount
+        )
+
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -134,17 +165,36 @@ fun CalendarScreen(
 
                 DaysOfWeekRow()
 
-                MonthGrid(
-                    currentMonth = currentMonth,
-                    selectedDate = selectedDate,
-                    today = today,
-                    pendingDotsByDate = pendingDotsByDate,
-                    onSelectDate = onSelectDate
-                )
+                AnimatedContent(
+                    targetState = currentMonth,
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        (slideInHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { width ->
+                            if (forward) width / 3 else -width / 3
+                        } + fadeIn(animationSpec = ExpressiveMotion.gentleSpring())) togetherWith
+                            (slideOutHorizontally(animationSpec = ExpressiveMotion.gentleSpring()) { width ->
+                                if (forward) -width / 3 else width / 3
+                            } + fadeOut(animationSpec = ExpressiveMotion.gentleSpring()))
+                    },
+                    label = "calendar_month_transition"
+                ) { month ->
+                    MonthGrid(
+                        currentMonth = month,
+                        selectedDate = selectedDate,
+                        today = today,
+                        pendingDotsByDate = pendingDotsByDate,
+                        onSelectDate = onSelectDate
+                    )
+                }
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
 
         SelectedDateHeader(
             selectedDate = selectedDate,
@@ -198,6 +248,71 @@ fun CalendarScreen(
                 onEditReminder(target.id, newTitle, newTriggerAtMs)
                 editingReminder = null
             }
+        )
+    }
+}
+
+@Composable
+private fun CalendarSummaryStrip(
+    todayPendingCount: Int,
+    totalUpcomingCount: Int
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SummaryMetricPill(
+            text = "$todayPendingCount Today",
+            containerColor = if (todayPendingCount > 0) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            contentColor = if (todayPendingCount > 0) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+        SummaryMetricPill(
+            text = "$totalUpcomingCount Upcoming",
+            containerColor = if (totalUpcomingCount > 0) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            contentColor = if (totalUpcomingCount > 0) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+private fun SummaryMetricPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
         )
     }
 }
@@ -381,7 +496,7 @@ private fun CalendarDayCell(
         ) {
             Text(
                 text = dayNumber.toString(),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                 color = textColor
             )
@@ -449,10 +564,12 @@ private fun CalendarReminderCard(
     onDelete: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
+    val semanticColors = LocalExpressiveColors.current
     val isDone = reminder.status == ReminderStatus.DONE
     val containerName = container?.name ?: "Main"
     val containerIcon = container?.iconKey ?: "💬"
     val accentColor = accentColorForThemeKey(container?.themeKey ?: "COBALT", darkTheme)
+    val barColor = if (isDone) semanticColors.success else accentColor
 
     Card(
         colors = CardDefaults.cardColors(
@@ -463,14 +580,27 @@ private fun CalendarReminderCard(
             }
         ),
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .height(IntrinsicSize.Min)
+                .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(barColor)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             Checkbox(
                 checked = isDone,
                 onCheckedChange = {
@@ -502,8 +632,15 @@ private fun CalendarReminderCard(
                 ) {
                     Text(
                         text = formatReminderTime(reminder.triggerAtMs),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (isDone) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     Surface(

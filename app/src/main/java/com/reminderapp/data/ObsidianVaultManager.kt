@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -26,6 +27,8 @@ object ObsidianVaultManager {
     const val BOT_REMINDERS_FILE_NAME = "Bot-Reminders.md"
     const val MAX_AI_CONTEXT_CHARS = 3_000
     const val MAX_CONTEXT_FILES = 2
+    private const val MAX_READ_BYTES = 64 * 1024
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
 
     private val syncMutex = Mutex()
 
@@ -172,10 +175,11 @@ object ObsidianVaultManager {
                     val whenText = Instant.ofEpochMilli(reminder.triggerAtMs)
                         .atZone(zoneId)
                         .format(REMINDER_DATE_FORMATTER)
+                    val safeTitle = sanitizeReminderTitle(reminder.title)
                     val spaceTag = sanitizeTag(containerNamesById[reminder.containerId] ?: "Main")
                     val urgentSuffix = if (reminder.isUrgentNag) " 🔥" else ""
                     val snoozedSuffix = if (reminder.status == ReminderStatus.SNOOZED) " *(snoozed)*" else ""
-                    appendLine("- [ ] ${reminder.title} — *$whenText* #$spaceTag$urgentSuffix$snoozedSuffix")
+                    appendLine("- [ ] $safeTitle — *$whenText* #$spaceTag$urgentSuffix$snoozedSuffix")
                 }
             }
 
@@ -184,8 +188,9 @@ object ObsidianVaultManager {
                 appendLine("## Recently Completed")
                 appendLine()
                 done.forEach { reminder ->
+                    val safeTitle = sanitizeReminderTitle(reminder.title)
                     val spaceTag = sanitizeTag(containerNamesById[reminder.containerId] ?: "Main")
-                    appendLine("- [x] ${reminder.title} #$spaceTag")
+                    appendLine("- [x] $safeTitle #$spaceTag")
                 }
             }
 
@@ -313,7 +318,17 @@ object ObsidianVaultManager {
     private fun readTextFromUri(context: Context, uri: Uri): String? {
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var totalRead = 0
+                while (totalRead < MAX_READ_BYTES) {
+                    val toRead = minOf(buffer.size, MAX_READ_BYTES - totalRead)
+                    val n = stream.read(buffer, 0, toRead)
+                    if (n == -1) break
+                    out.write(buffer, 0, n)
+                    totalRead += n
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
             }
         }.getOrNull()
     }
@@ -323,6 +338,16 @@ object ObsidianVaultManager {
             stream.write(content.toByteArray(Charsets.UTF_8))
             stream.flush()
         } ?: error("Unable to open output stream in 'wt' mode.")
+    }
+
+    private fun sanitizeReminderTitle(rawTitle: String): String {
+        return rawTitle
+            .replace("\u0000", "")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+            .ifEmpty { "Reminder" }
     }
 
     private fun sanitizeTag(rawName: String): String {

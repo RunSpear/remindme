@@ -1,6 +1,7 @@
 package com.reminderapp.ui
 
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -15,16 +16,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,9 +57,11 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -65,6 +72,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -78,9 +86,11 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,12 +100,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -116,6 +129,8 @@ import com.reminderapp.parser.BreakdownStep
 import com.reminderapp.parser.SlashCommandSpec
 import com.reminderapp.parser.SlashCommands
 import com.reminderapp.ui.theme.ExpressiveMotion
+import com.reminderapp.ui.theme.LocalExpressiveColors
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -149,7 +164,7 @@ private sealed interface ChatFeedItem {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     activeContainer: ChatContainerEntity,
@@ -166,6 +181,7 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val zoneId = remember { ZoneId.systemDefault() }
     var inputFieldValue by remember { mutableStateOf(TextFieldValue("")) }
     var isUrgentMode by rememberSaveable { mutableStateOf(false) }
@@ -176,11 +192,31 @@ fun ChatScreen(
     val slashSuggestions = remember(inputFieldValue.text) {
         SlashCommands.filterForInput(inputFieldValue.text)
     }
+    val parsedSlash = remember(inputFieldValue.text) {
+        SlashCommands.parse(inputFieldValue.text)
+    }
+    val activeSlashSpec = remember(slashSuggestions, parsedSlash) {
+        if (slashSuggestions.isEmpty() && parsedSlash.type != null) {
+            SlashCommands.ALL.firstOrNull { it.type == parsedSlash.type }
+        } else {
+            null
+        }
+    }
 
     val feedItems = remember(messages, zoneId) {
         buildChatFeedItems(messages = messages, zoneId = zoneId)
     }
     val totalFeedCount = feedItems.size + if (isAiThinking) 1 else 0
+    val showScrollToBottom by remember(totalFeedCount) {
+        derivedStateOf {
+            if (totalFeedCount <= 2) {
+                false
+            } else {
+                val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                lastVisibleIndex in 0..(totalFeedCount - 3)
+            }
+        }
+    }
 
     LaunchedEffect(messages.size, isAiThinking, activeContainer.id) {
         if (totalFeedCount > 0) {
@@ -223,48 +259,116 @@ fun ChatScreen(
                     .fillMaxWidth()
             )
         } else {
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    .fillMaxWidth()
             ) {
-                items(
-                    items = feedItems,
-                    key = { it.key }
-                ) { item ->
-                    when (item) {
-                        is ChatFeedItem.DateDivider -> {
-                            DateDividerPill(
-                                label = item.label,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                        is ChatFeedItem.MessageRow -> {
-                            Box(modifier = Modifier.padding(top = item.topSpacing)) {
-                                ChatMessageItem(
-                                    activeContainer = activeContainer,
-                                    message = item.message,
-                                    reminder = item.message.linkedReminderId?.let { remindersById[it] },
-                                    isGroupStart = item.isGroupStart,
-                                    isGroupEnd = item.isGroupEnd,
-                                    onMarkDone = onMarkDone,
-                                    onToggleUrgent = onToggleUrgent,
-                                    onDeleteReminder = onDeleteReminder,
-                                    onOpenEdit = { reminder -> editingReminder = reminder },
-                                    onAddBreakdownSteps = onAddBreakdownSteps,
-                                    onOpenSettings = onOpenSettings
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    items(
+                        items = feedItems,
+                        key = { it.key }
+                    ) { item ->
+                        when (item) {
+                            is ChatFeedItem.DateDivider -> {
+                                DateDividerPill(
+                                    label = item.label,
+                                    modifier = Modifier
+                                        .animateItemPlacement(animationSpec = ExpressiveMotion.gentleSpring())
+                                        .padding(vertical = 8.dp)
                                 )
+                            }
+                            is ChatFeedItem.MessageRow -> {
+                                Box(
+                                    modifier = Modifier
+                                        .animateItemPlacement(animationSpec = ExpressiveMotion.gentleSpring())
+                                        .padding(top = item.topSpacing)
+                                ) {
+                                    ChatMessageItem(
+                                        activeContainer = activeContainer,
+                                        message = item.message,
+                                        reminder = item.message.linkedReminderId?.let { remindersById[it] },
+                                        isGroupStart = item.isGroupStart,
+                                        isGroupEnd = item.isGroupEnd,
+                                        onMarkDone = onMarkDone,
+                                        onToggleUrgent = onToggleUrgent,
+                                        onDeleteReminder = onDeleteReminder,
+                                        onOpenEdit = { reminder -> editingReminder = reminder },
+                                        onAddBreakdownSteps = onAddBreakdownSteps,
+                                        onOpenSettings = onOpenSettings
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isAiThinking) {
+                        item(key = "typing_indicator") {
+                            Box(
+                                modifier = Modifier
+                                    .animateItemPlacement(animationSpec = ExpressiveMotion.gentleSpring())
+                                    .padding(top = if (feedItems.isNotEmpty()) 12.dp else 0.dp)
+                            ) {
+                                TypingIndicatorBubble()
                             }
                         }
                     }
                 }
 
-                if (isAiThinking) {
-                    item(key = "typing_indicator") {
-                        Box(modifier = Modifier.padding(top = if (feedItems.isNotEmpty()) 12.dp else 0.dp)) {
-                            TypingIndicatorBubble()
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn(animationSpec = ExpressiveMotion.snappy()) +
+                        slideInVertically(
+                            animationSpec = ExpressiveMotion.spatialBouncy(),
+                            initialOffsetY = { it / 2 }
+                        ),
+                    exit = fadeOut(animationSpec = ExpressiveMotion.snappy()) +
+                        slideOutVertically(
+                            animationSpec = ExpressiveMotion.snappy(),
+                            targetOffsetY = { it / 2 }
+                        ),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                ) {
+                    Surface(
+                        onClick = {
+                            if (totalFeedCount > 0) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(totalFeedCount - 1)
+                                }
+                            }
+                        },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = RoundedCornerShape(50),
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to latest",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Latest",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -299,6 +403,68 @@ fun ChatScreen(
                 )
             }
 
+            AnimatedVisibility(
+                visible = activeSlashSpec != null,
+                enter = fadeIn(animationSpec = ExpressiveMotion.snappy()) +
+                    slideInVertically(
+                        animationSpec = ExpressiveMotion.spatialBouncy(),
+                        initialOffsetY = { it / 2 }
+                    ),
+                exit = fadeOut(animationSpec = ExpressiveMotion.snappy())
+            ) {
+                activeSlashSpec?.let { spec ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 2.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${spec.command} · ${spec.hint}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val remaining = SlashCommands.parse(inputFieldValue.text).body
+                                            inputFieldValue = TextFieldValue(
+                                                text = remaining,
+                                                selection = TextRange(remaining.length)
+                                            )
+                                            composerFocusRequester.requestFocus()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear command",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             FloatingChatComposer(
                 containerName = activeContainer.name,
                 value = inputFieldValue,
@@ -308,6 +474,15 @@ fun ChatScreen(
                 onToggleUrgent = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     isUrgentMode = !isUrgentMode
+                },
+                onSlashClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (inputFieldValue.text == "/") {
+                        inputFieldValue = TextFieldValue("")
+                    } else {
+                        inputFieldValue = TextFieldValue("/", TextRange(1))
+                        composerFocusRequester.requestFocus()
+                    }
                 },
                 onSend = submitMessage
             )
@@ -446,7 +621,8 @@ private fun EmptyChatPlaceholder(
     val examples = listOf(
         "in 20m stretch",
         "tmrw 9am check notes",
-        "tonight reply to dad"
+        "/alarm 7am wake up",
+        "/plan clean desk"
     )
     Box(
         modifier = modifier.padding(20.dp),
@@ -466,16 +642,26 @@ private fun EmptyChatPlaceholder(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.size(72.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(96.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = activeContainer.iconKey,
-                            fontSize = 34.sp
-                        )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(32.dp),
+                        modifier = Modifier.size(96.dp)
+                    ) {}
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.size(72.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = activeContainer.iconKey,
+                                fontSize = 34.sp
+                            )
+                        }
                     }
                 }
 
@@ -607,12 +793,17 @@ private fun ChatMessageItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserMessageBubble(
     message: ChatMessageEntity,
     shape: RoundedCornerShape,
     showTimestamp: Boolean
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
@@ -621,7 +812,19 @@ private fun UserMessageBubble(
             color = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             shape = shape,
-            modifier = Modifier.widthIn(max = 300.dp)
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(shape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        if (message.text.isNotBlank()) {
+                            clipboardManager.setText(AnnotatedString(message.text))
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -672,7 +875,7 @@ private fun UserMessageBubble(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ConfirmationBotBubble(
     activeContainer: ChatContainerEntity,
@@ -686,8 +889,16 @@ private fun ConfirmationBotBubble(
     onOpenEdit: (ReminderEntity) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val expressiveColors = LocalExpressiveColors.current
     val isDone = reminder?.status == ReminderStatus.DONE
     val isUrgent = reminder?.isUrgentNag == true
+    val accentColor = when {
+        isDone -> expressiveColors.success
+        isUrgent -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -699,6 +910,22 @@ private fun ConfirmationBotBubble(
             shape = shape,
             modifier = Modifier
                 .widthIn(max = 336.dp)
+                .clip(shape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        val copyText = if (reminder != null) {
+                            "${reminder.title} — ${formatReminderDateTime(reminder.triggerAtMs)}"
+                        } else {
+                            message.text
+                        }
+                        if (copyText.isNotBlank()) {
+                            clipboardManager.setText(AnnotatedString(copyText))
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
                 .animateContentSize(animationSpec = ExpressiveMotion.spatialBouncy())
         ) {
             Column(
@@ -719,63 +946,79 @@ private fun ConfirmationBotBubble(
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            color = accentColor.copy(alpha = 0.20f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = reminder.title,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                ),
-                                color = if (isDone) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .width(3.5.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(accentColor)
                             )
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
                                 Text(
-                                    text = formatReminderDateTime(reminder.triggerAtMs),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = reminder.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                                    ),
+                                    color = if (isDone) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
-                            }
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    shape = RoundedCornerShape(8.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                     Text(
-                                        text = "${activeContainer.iconKey} ${activeContainer.name}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        text = formatReminderDateTime(reminder.triggerAtMs),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                ReminderStatusBadges(
-                                    reminder = reminder,
-                                    showDoneBadge = true
-                                )
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${activeContainer.iconKey} ${activeContainer.name}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    ReminderStatusBadges(
+                                        reminder = reminder,
+                                        showDoneBadge = true
+                                    )
+                                }
                             }
                         }
                     }
@@ -797,7 +1040,12 @@ private fun ConfirmationBotBubble(
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = expressiveColors.successContainer,
+                                selectedLabelColor = expressiveColors.onSuccessContainer,
+                                selectedLeadingIconColor = expressiveColors.onSuccessContainer
+                            )
                         )
                         AssistChip(
                             onClick = { onOpenEdit(reminder) },
@@ -805,17 +1053,6 @@ private fun ConfirmationBotBubble(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        )
-                        AssistChip(
-                            onClick = { onDeleteReminder(reminder.id) },
-                            label = { Text("Delete") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -831,6 +1068,22 @@ private fun ConfirmationBotBubble(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        )
+                        AssistChip(
+                            onClick = { onDeleteReminder(reminder.id) },
+                            label = { Text("Delete") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1381,6 +1634,7 @@ private fun AlarmBotBubble(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GenericBotBubble(
     text: String,
@@ -1389,6 +1643,10 @@ private fun GenericBotBubble(
     showTimestamp: Boolean,
     onOpenSettings: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+
     val hintPayload = remember(text) {
         if (text.trimStart().startsWith("{")) {
             runCatching {
@@ -1412,7 +1670,19 @@ private fun GenericBotBubble(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = shape,
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(shape)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        if (displayText.isNotBlank()) {
+                            clipboardManager.setText(AnnotatedString(displayText))
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1552,9 +1822,23 @@ private fun FloatingChatComposer(
     focusRequester: FocusRequester,
     onValueChange: (TextFieldValue) -> Unit,
     onToggleUrgent: () -> Unit,
+    onSlashClick: () -> Unit,
     onSend: () -> Unit
 ) {
     val hasText = value.text.isNotBlank()
+    val isSlashActive = value.text.startsWith("/")
+    var isFocused by remember { mutableStateOf(false) }
+
+    val borderColor by animateColorAsState(
+        targetValue = if (isFocused) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        },
+        animationSpec = ExpressiveMotion.snappy(),
+        label = "composer_border_color"
+    )
+
     val urgentScale by animateFloatAsState(
         targetValue = if (isUrgentMode) 1.08f else 1f,
         animationSpec = ExpressiveMotion.spatialBouncy(),
@@ -1577,6 +1861,25 @@ private fun FloatingChatComposer(
         },
         animationSpec = ExpressiveMotion.snappy(),
         label = "composer_urgent_fg"
+    )
+
+    val slashBg by animateColorAsState(
+        targetValue = if (isSlashActive) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = ExpressiveMotion.snappy(),
+        label = "composer_slash_bg"
+    )
+    val slashFg by animateColorAsState(
+        targetValue = if (isSlashActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = ExpressiveMotion.snappy(),
+        label = "composer_slash_fg"
     )
 
     val sendScale by animateFloatAsState(
@@ -1614,7 +1917,7 @@ private fun FloatingChatComposer(
             shadowElevation = 4.dp,
             border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                color = borderColor
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1623,7 +1926,7 @@ private fun FloatingChatComposer(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     onClick = onToggleUrgent,
@@ -1631,7 +1934,7 @@ private fun FloatingChatComposer(
                     contentColor = urgentFg,
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .scale(urgentScale)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1643,10 +1946,26 @@ private fun FloatingChatComposer(
                     }
                 }
 
+                Surface(
+                    onClick = onSlashClick,
+                    color = slashBg,
+                    contentColor = slashFg,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "/",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 8.dp),
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     if (value.text.isEmpty()) {
@@ -1672,6 +1991,7 @@ private fun FloatingChatComposer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
+                            .onFocusChanged { isFocused = it.isFocused }
                     )
                 }
 
